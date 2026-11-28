@@ -15,6 +15,7 @@ export interface SocialAsset {
   mime: string;
   type: "photo" | "video";
   size: number;
+  hasVideoPreview?: boolean;
 }
 
 export interface SocialPost {

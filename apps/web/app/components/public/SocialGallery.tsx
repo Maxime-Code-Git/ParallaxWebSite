@@ -52,7 +52,7 @@ export function SocialPostCard({ post, base, isEn = false, canDownload = true }:
       {asset && (
         <div className={`${styles.media} ${vertical ? styles.vertical : landscape ? styles.landscape : ""}`}
           ref={viewer} {...swipe.touchHandlers}>
-          {asset.type === "video" ? <video key={asset.id} src={`${base}/${post.id}/${asset.id}`} controls playsInline preload="none" /> :
+          {asset.type === "video" ? <video key={asset.id} src={`${base}/${post.id}/${asset.id}${asset.hasVideoPreview ? "?variant=preview" : ""}`} controls playsInline preload="none" /> :
             <img key={asset.id} src={`${base}/${post.id}/${asset.id}`} alt={asset.filename} loading="lazy" onLoad={swipe.onPhotoLoad} onError={swipe.onPhotoError} />}
           {post.assets.length > 1 && <>
             <span className={styles.counter}>{current + 1} / {post.assets.length}</span>

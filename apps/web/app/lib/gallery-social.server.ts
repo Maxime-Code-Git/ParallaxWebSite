@@ -6,6 +6,8 @@ import { ENV } from "./env.server";
 import { getGalleryMediaList } from "./gallery.server";
 import { getGalleryOriginalPath } from "./gallery-preview.server";
 import { openSecureMediaFile } from "./media-utils.server";
+import { verifySecurePathChain } from "./media-image.server";
+import { PREVIEW_FILENAME, getVideoPreviewStatus, hasVideoPreview, isVideoPreviewProcessing, isVideoPreviewProcessingWithin, startVideoPreview } from "./gallery-video-preview.server";
 import { socialPostFolder, hasPublishedSocialPosts, unpublishEmptySocialGallery } from "./gallery-social-storage.server";
 import { detectMimeType, sanitizeUploadFileName, hasOngoingGalleryUploadFinalization } from "./gallery-upload.server";
 import { SOCIAL_FORMATS, SOCIAL_PLATFORMS, type SocialGallery, type SocialPost, type SocialAsset, type SocialPlatform } from "./gallery-social.shared";
@@ -28,6 +30,31 @@ export function openSocialAsset(galleryId: string, postId: string, asset: Social
   return openSecureMediaFile(ENV.GALLERY_MEDIA_PATH, assetSegments(galleryId, postId, asset));
 }
 
+export function socialVideoPreviewSegments(galleryId: string, postId: string, assetId: string): string[] {
+  // Asset IDs encode filenames and may exceed the filesystem's component length limit.
+  const hash = crypto.createHash("sha256").update(assetId).digest("hex");
+  return [galleryId, ".social", postId, ".previews", hash, PREVIEW_FILENAME];
+}
+
+export function getSocialVideoPreviewStatus(galleryId: string, postId: string, assetId: string) {
+  return getVideoPreviewStatus(socialVideoPreviewSegments(galleryId, postId, assetId));
+}
+
+export function startSocialVideoPreview(galleryId: string, postId: string, assetId: string) {
+  const asset = getSocialPost(galleryId, postId).assets.find(item => item.id === assetId && item.type === "video");
+  if (!asset) return "not_found";
+  return startVideoPreview({
+    originalSegments: assetSegments(galleryId, postId, asset),
+    previewSegments: socialVideoPreviewSegments(galleryId, postId, assetId),
+    mimeType: asset.mime,
+    stillExists: () => getSocialPost(galleryId, postId).assets.some(item => item.id === assetId && item.type === "video"),
+  });
+}
+
+export function openSocialVideoPreview(galleryId: string, postId: string, assetId: string) {
+  return openSecureMediaFile(ENV.GALLERY_MEDIA_PATH, socialVideoPreviewSegments(galleryId, postId, assetId));
+}
+
 function listAssets(galleryId: string, row: PostRow): SocialAsset[] {
   const folder = socialPostFolder(galleryId, row.id);
   const assets: SocialAsset[] = [];
@@ -45,7 +72,9 @@ function listAssets(galleryId: string, row: PostRow): SocialAsset[] {
         const read = fs.readSync(handle.fd, header, 0, header.length, 0);
         const mime = detectMimeType(header.subarray(0, read));
         if (mime?.startsWith(type === "photo" ? "image/" : "video/")) {
-          assets.push({ id, filename: entry.name, type, mime, size: handle.size });
+          assets.push({ id, filename: entry.name, type, mime, size: handle.size,
+            ...(type === "video" ? { hasVideoPreview: hasVideoPreview(socialVideoPreviewSegments(galleryId, row.id, id)) } : {}),
+          });
         }
       } finally {
         handle.close();
@@ -152,6 +181,7 @@ function assertNotFinalizing(galleryId: string, postId: string) {
 export function deleteSocialPost(galleryId: string, postId: string): void {
   const hadPublishedPosts = hasPublishedSocialPosts(galleryId);
   assertNotFinalizing(galleryId, postId);
+  if (isVideoPreviewProcessingWithin([galleryId, ".social", postId])) throw new Error("Une compression vidéo est en cours. Attendez la fin du traitement.");
   const folder = socialPostFolder(galleryId, postId);
   fs.rmSync(folder, { recursive: true, force: true });
   getGalleryDb().prepare("DELETE FROM gallery_social_posts WHERE gallery_id = ? AND id = ?").run(galleryId, postId);
@@ -192,6 +222,14 @@ export function deleteSocialAsset(galleryId: string, postId: string, assetId: st
   assertNotFinalizing(galleryId, postId);
   const asset = getSocialPost(galleryId, postId).assets.find(item => item.id === assetId);
   if (!asset) throw new Error("Média introuvable.");
+  if (asset.type === "video") {
+    const segments = socialVideoPreviewSegments(galleryId, postId, assetId);
+    if (isVideoPreviewProcessing(segments)) throw new Error("Une compression vidéo est en cours. Attendez la fin du traitement.");
+    const directory = segments.slice(0, -1);
+    if (fs.existsSync(path.join(ENV.GALLERY_MEDIA_PATH, ...directory))) {
+      fs.rmSync(verifySecurePathChain(ENV.GALLERY_MEDIA_PATH, directory, "directory"), { recursive: true, force: true });
+    }
+  }
   const handle = openSocialAsset(galleryId, postId, asset);
   handle.close();
   fs.unlinkSync(handle.fullPath);

@@ -3,11 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { ENV } from "./env.server";
 import { getGalleryDb } from "./gallery-db.server";
-import { getGalleryOriginalPath } from "./gallery-preview.server";
 import { verifySecurePathChain } from "./media-image.server";
 import { openSecureMediaFile } from "./media-utils.server";
 
-const PREVIEW_FILENAME = "video-v1.mp4";
+export const PREVIEW_FILENAME = "video-v1.mp4";
 const MIN_DISK_FREE = 512 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_ENCODING_TIME = 2 * 60 * 60 * 1000;
@@ -22,7 +21,15 @@ let activeKey: string | undefined;
 const failures = new Map<string, string>();
 
 export function isGalleryVideoPreviewProcessing(galleryId: string, mediaId: string): boolean {
-  return activeKey === `${galleryId}:${mediaId}`;
+  return isVideoPreviewProcessing(galleryVideoPreviewSegments(galleryId, mediaId));
+}
+
+export function isVideoPreviewProcessing(segments: string[]): boolean {
+  return activeKey === segments.join("/");
+}
+
+export function isVideoPreviewProcessingWithin(directory: string[]): boolean {
+  return activeKey?.startsWith(directory.join("/") + "/") === true;
 }
 
 export function galleryVideoPreviewSegments(galleryId: string, mediaId: string): string[] {
@@ -40,9 +47,12 @@ export function openGalleryVideoForPlayback(galleryId: string, mediaId: string, 
 }
 
 export function hasGalleryVideoPreview(galleryId: string, mediaId: string): boolean {
+  return hasVideoPreview(galleryVideoPreviewSegments(galleryId, mediaId));
+}
+
+export function hasVideoPreview(segments: string[]): boolean {
   try {
     const base = path.resolve(ENV.GALLERY_MEDIA_PATH);
-    const segments = galleryVideoPreviewSegments(galleryId, mediaId);
     verifySecurePathChain(base, segments, "file");
     return fs.statSync(path.join(base, ...segments)).size > 0;
   } catch {
@@ -51,10 +61,13 @@ export function hasGalleryVideoPreview(galleryId: string, mediaId: string): bool
 }
 
 export function getGalleryVideoPreviewStatus(galleryId: string, mediaId: string): GalleryVideoPreviewStatus {
-  const key = `${galleryId}:${mediaId}`;
-  if (hasGalleryVideoPreview(galleryId, mediaId)) return { state: "ready" };
-  if (isGalleryVideoPreviewProcessing(galleryId, mediaId)) return { state: "processing" };
-  const message = failures.get(key);
+  return getVideoPreviewStatus(galleryVideoPreviewSegments(galleryId, mediaId));
+}
+
+export function getVideoPreviewStatus(segments: string[]): GalleryVideoPreviewStatus {
+  if (hasVideoPreview(segments)) return { state: "ready" };
+  if (isVideoPreviewProcessing(segments)) return { state: "processing" };
+  const message = failures.get(segments.join("/"));
   return message ? { state: "failed", message } : { state: "missing" };
 }
 
@@ -116,15 +129,22 @@ function encodePreview(original: string, destination: string, inputFormat: strin
   });
 }
 
-async function generatePreview(galleryId: string, mediaId: string, mimeType: string) {
+interface VideoPreviewTarget {
+  originalSegments: string[];
+  previewSegments: string[];
+  mimeType: string;
+  stillExists: () => boolean;
+}
+
+async function generatePreview({ originalSegments, previewSegments: segments, mimeType, stillExists }: VideoPreviewTarget) {
   const base = path.resolve(ENV.GALLERY_MEDIA_PATH);
-  const original = getGalleryOriginalPath(galleryId, mediaId);
+  const original = verifySecurePathChain(base, originalSegments, "file");
   const originalSize = fs.statSync(original).size;
-  const segments = galleryVideoPreviewSegments(galleryId, mediaId);
   const directorySegments = segments.slice(0, -1);
   const directory = path.join(base, ...directorySegments);
 
-  for (const parts of [directorySegments.slice(0, 2), directorySegments]) {
+  for (let depth = 2; depth <= directorySegments.length; depth++) {
+    const parts = directorySegments.slice(0, depth);
     try {
       fs.mkdirSync(path.join(base, ...parts), { mode: 0o700 });
     } catch (error) {
@@ -148,7 +168,7 @@ async function generatePreview(galleryId: string, mediaId: string, mimeType: str
     if (size >= originalSize) {
       throw new PreviewError("L'aperçu généré n'est pas plus léger que l'original. L'original est conservé pour la lecture.");
     }
-    if (!findVideo(galleryId, mediaId)) {
+    if (!stillExists()) {
       throw new PreviewError("La vidéo n'est plus disponible dans cette galerie.");
     }
     verifySecurePathChain(base, directorySegments, "directory");
@@ -166,14 +186,23 @@ async function generatePreview(galleryId: string, mediaId: string, mimeType: str
 export function startGalleryVideoPreview(galleryId: string, mediaId: string): "started" | "processing" | "ready" | "busy" | "not_found" {
   const video = findVideo(galleryId, mediaId);
   if (!video) return "not_found";
-  const current = getGalleryVideoPreviewStatus(galleryId, mediaId);
+  return startVideoPreview({
+    originalSegments: [galleryId, mediaId],
+    previewSegments: galleryVideoPreviewSegments(galleryId, mediaId),
+    mimeType: video.mime_type,
+    stillExists: () => Boolean(findVideo(galleryId, mediaId)),
+  });
+}
+
+export function startVideoPreview(target: VideoPreviewTarget): "started" | "processing" | "ready" | "busy" {
+  const current = getVideoPreviewStatus(target.previewSegments);
   if (current.state === "ready" || current.state === "processing") return current.state;
   if (activeKey) return "busy";
 
-  const key = `${galleryId}:${mediaId}`;
+  const key = target.previewSegments.join("/");
   activeKey = key;
   failures.delete(key);
-  void generatePreview(galleryId, mediaId, video.mime_type).catch((error: unknown) => {
+  void generatePreview(target).catch((error: unknown) => {
     failures.set(key, error instanceof PreviewError
       ? error.message
       : "Échec de la génération de l'aperçu. Vérifiez que le fichier est accessible, puis réessayez.");

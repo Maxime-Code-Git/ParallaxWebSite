@@ -1,10 +1,11 @@
-import { useRef, useState } from "react";
-import { Form, Link, redirect, useActionData, useFetcher, useLoaderData, useRevalidator, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { Form, Link, redirect, useActionData, useFetcher, useLoaderData, useNavigation, useRevalidator, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { requireValidAdminSession, createAdminHeaders } from "../../lib/admin-auth.server";
 import { readStrictFormUrlEncoded, validateOrigin } from "../../lib/security.server";
 import { constantTimeEqual } from "../../lib/auth.server";
 import { getGalleryById, getGalleryMediaList } from "../../lib/gallery.server";
-import { getSocialGallery, saveSocialSettings, saveSocialPost, setSocialPostStatus, deleteSocialPost, reuseGalleryMedia, deleteSocialAsset, reorderSocialAssets, moveSocialAsset, moveSocialPost } from "../../lib/gallery-social.server";
+import { getSocialGallery, saveSocialSettings, saveSocialPost, setSocialPostStatus, deleteSocialPost, reuseGalleryMedia, deleteSocialAsset, reorderSocialAssets, moveSocialAsset, moveSocialPost, getSocialVideoPreviewStatus, startSocialVideoPreview } from "../../lib/gallery-social.server";
+import type { GalleryVideoPreviewStatus } from "../../lib/gallery-video-preview.server";
 import { SOCIAL_PLATFORMS, SOCIAL_FORMATS, type SocialPost, type SocialPlatform } from "../../lib/gallery-social.shared";
 import { GalleryBrowserUpload } from "../../components/admin/GalleryBrowserUpload";
 import { SocialPostCard } from "../../components/public/SocialGallery";
@@ -21,12 +22,16 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   if (!gallery) throw new Response("Galerie introuvable", { status: 404, headers: createAdminHeaders() });
   const social = getSocialGallery(gallery.id);
   const selectedId = new URL(request.url).searchParams.get("post");
+  const selectedPost = social.posts.find(post => post.id === selectedId);
+  const videoPreviews = Object.fromEntries((selectedPost?.assets ?? []).filter(asset => asset.type === "video")
+    .map(asset => [asset.id, getSocialVideoPreviewStatus(gallery.id, selectedPost!.id, asset.id)]));
   return Response.json({
     galleryId: gallery.id,
     title: gallery.title,
     galleryStatus: gallery.status,
     social,
     selectedId,
+    videoPreviews,
     csrfToken: String(session.get("csrfToken") || ""),
     media: getGalleryMediaList(gallery.id).map(item => ({ id: item.id, filename: item.original_filename, type: item.media_type })),
   }, { headers: createAdminHeaders() });
@@ -68,6 +73,14 @@ export async function action({ request, params }: ActionFunctionArgs) {
         break;
       }
       case "removeAsset": deleteSocialAsset(gallery.id, postId, String(form.get("assetId"))); break;
+      case "generateVideoPreview": {
+        const result = startSocialVideoPreview(gallery.id, postId, String(form.get("assetId")));
+        if (result === "not_found" || result === "busy") {
+          const error = result === "not_found" ? "Vidéo introuvable dans cette publication." : "Un autre aperçu vidéo est en cours de génération. Réessayez après le traitement.";
+          return Response.json({ error }, { status: result === "not_found" ? 404 : 409, headers });
+        }
+        return Response.json({ success: true, message: result === "ready" ? "L'aperçu est déjà disponible." : "Compression lancée. Le fichier original est conservé." }, { status: result === "ready" ? 200 : 202, headers });
+      }
       case "reorderAssets": {
         const ids: unknown = JSON.parse(String(form.get("assetIds") || "[]"));
         if (!Array.isArray(ids) || ids.some(id => typeof id !== "string")) throw new Error("Ordre des médias invalide.");
@@ -87,6 +100,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
 type LoaderData = {
   galleryId: string; title: string; galleryStatus: string; social: ReturnType<typeof getSocialGallery>; selectedId: string | null; csrfToken: string;
   media: { id: string; filename: string; type: "photo" | "video" }[];
+  videoPreviews: Record<string, GalleryVideoPreviewStatus>;
 };
 
 function PostFields({ post }: { post?: SocialPost }) {
@@ -132,7 +146,9 @@ function MediaPicker({ galleryId, media, postId, csrfToken }: { galleryId: strin
   </Form>;
 }
 
-function MediaOrder({ post, apiBase, csrfToken }: { post: SocialPost; apiBase: string; csrfToken: string }) {
+function MediaOrder({ post, apiBase, csrfToken, videoPreviews, generatingPreview, submitting }: {
+  post: SocialPost; apiBase: string; csrfToken: string; videoPreviews: Record<string, GalleryVideoPreviewStatus>; generatingPreview: boolean; submitting: boolean;
+}) {
   const fetcher = useFetcher<{ success?: boolean; error?: string }>();
   const dragged = useRef<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
@@ -150,7 +166,9 @@ function MediaOrder({ post, apiBase, csrfToken }: { post: SocialPost; apiBase: s
     {fetcher.data?.error && <p role="alert" className={styles.alertError}>{fetcher.data.error}</p>}
     {saving && <p role="status">Enregistrement de l'ordre…</p>}
     <div className={socialStyles.assetList}>
-      {post.assets.map((asset, index) => <div key={asset.id}
+      {post.assets.map((asset, index) => {
+        const preview = videoPreviews[asset.id];
+        return <div key={asset.id}
         className={`${socialStyles.asset} ${dropTarget === asset.id ? socialStyles.dropTarget : ""}`}
         onDragOver={event => { if (!saving && dragged.current) { event.preventDefault(); setDropTarget(asset.id); } }}
         onDrop={event => {
@@ -168,7 +186,7 @@ function MediaOrder({ post, apiBase, csrfToken }: { post: SocialPost; apiBase: s
           onDragEnd={() => { dragged.current = null; setDropTarget(null); }}>⠿</span>
         {asset.type === "photo"
           ? <img className={socialStyles.assetThumb} src={`${apiBase}/${post.id}/${asset.id}`} alt="" loading="lazy" draggable={false} />
-          : <video className={socialStyles.assetThumb} src={`${apiBase}/${post.id}/${asset.id}`} muted playsInline preload="metadata" />}
+          : <video className={socialStyles.assetThumb} src={`${apiBase}/${post.id}/${asset.id}${asset.hasVideoPreview ? "?variant=preview" : ""}`} muted playsInline preload="metadata" />}
         <span className={socialStyles.assetName}>{asset.filename}<small>{asset.type === "photo" ? "Photo" : "Vidéo"}</small></span>
         <label className={socialStyles.position}>Position
           <select disabled={saving} aria-label={`Position de ${asset.filename}`} value={index + 1} onChange={event => move(asset.id, Number(event.target.value) - 1)}>
@@ -184,9 +202,27 @@ function MediaOrder({ post, apiBase, csrfToken }: { post: SocialPost; apiBase: s
           <input type="hidden" name="intent" value="removeAsset" />
           <input type="hidden" name="postId" value={post.id} />
           <input type="hidden" name="assetId" value={asset.id} />
-          <button disabled={saving} className={`${styles.btn} ${styles.btnDanger} ${styles.btnSmall}`}>Supprimer</button>
+          <button disabled={saving || preview?.state === "processing"} className={`${styles.btn} ${styles.btnDanger} ${styles.btnSmall}`}>Supprimer</button>
         </Form>
-      </div>)}
+        {asset.type === "video" && <div className={socialStyles.videoPreviewControls}>
+          <small role="status" className={styles.codeMeta}>
+            {preview?.state === "ready" ? "Aperçu léger utilisé pour la lecture."
+              : preview?.state === "processing" ? "Compression de l'aperçu en cours…"
+              : preview?.state === "failed" ? preview.message
+              : "Aucun aperçu léger. Le lecteur utilise l'original."}
+          </small>
+          {preview?.state !== "ready" && <Form method="post">
+            <input type="hidden" name="csrfToken" value={csrfToken} />
+            <input type="hidden" name="intent" value="generateVideoPreview" />
+            <input type="hidden" name="postId" value={post.id} />
+            <input type="hidden" name="assetId" value={asset.id} />
+            <button type="submit" disabled={submitting || saving || generatingPreview} className={`${styles.btn} ${styles.btnSecondary} ${styles.btnSmall}`}>
+              {preview?.state === "failed" ? "Réessayer la compression" : "Générer un aperçu léger"}
+            </button>
+          </Form>}
+        </div>}
+      </div>;
+      })}
     </div>
   </>;
 }
@@ -194,9 +230,18 @@ function MediaOrder({ post, apiBase, csrfToken }: { post: SocialPost; apiBase: s
 const STATUS = { draft: "Brouillon", published: "Publié", archived: "Archivé" };
 
 export default function GallerySocialAdmin() {
-  const { galleryId, title, galleryStatus, social, selectedId, csrfToken, media } = useLoaderData<LoaderData>();
-  const feedback = useActionData<{ success?: boolean; error?: string }>();
+  const { galleryId, title, galleryStatus, social, selectedId, csrfToken, media, videoPreviews } = useLoaderData<LoaderData>();
+  const feedback = useActionData<{ success?: boolean; error?: string; message?: string }>();
   const revalidator = useRevalidator();
+  const navigation = useNavigation();
+  const generatingPreview = Object.values(videoPreviews).some(preview => preview.state === "processing");
+  const idle = navigation.state === "idle" && revalidator.state === "idle";
+  const revalidate = revalidator.revalidate;
+  useEffect(() => {
+    if (!generatingPreview || !idle) return;
+    const timer = setTimeout(() => { void revalidate(); }, 3000);
+    return () => clearTimeout(timer);
+  }, [generatingPreview, idle, revalidate]);
   const base = `/admin/galleries/${galleryId}/social`;
   const apiBase = `/api/admin/galleries/${galleryId}/social`;
   const selected = social.posts.find(post => post.id === selectedId);
@@ -212,7 +257,7 @@ export default function GallerySocialAdmin() {
     </header>
     <main className={styles.content}>
       {feedback?.error && <p role="alert" className={styles.alertError}>{feedback.error}</p>}
-      {feedback?.success && <p role="status" className={styles.alertSuccess}>Modifications enregistrées.</p>}
+      {feedback?.success && <p role="status" className={styles.alertSuccess}>{feedback.message || "Modifications enregistrées."}</p>}
       <section className={styles.sectionCard}>
         <h2>Visibilité et textes par réseau</h2>
         <p className={socialStyles.visibility}>
@@ -265,14 +310,14 @@ export default function GallerySocialAdmin() {
               <Form method="post" onSubmit={event => { if (!window.confirm("Supprimer définitivement cette publication et ses fichiers du Mac mini ?")) event.preventDefault(); }}>
                 {hidden("delete", selected.id)}
                 <input type="hidden" name="confirmed" value="yes" />
-                <button className={`${styles.btn} ${styles.btnDanger}`}>Supprimer définitivement</button>
+                <button disabled={generatingPreview} className={`${styles.btn} ${styles.btnDanger}`}>Supprimer définitivement</button>
               </Form>
             </div>}
           </section>
           {selected && <>
             <section className={styles.sectionCard}>
               <h2>Médias de la publication</h2>
-              <MediaOrder key={selected.id} post={selected} apiBase={apiBase} csrfToken={csrfToken} />
+              <MediaOrder key={selected.id} post={selected} apiBase={apiBase} csrfToken={csrfToken} videoPreviews={videoPreviews} generatingPreview={generatingPreview} submitting={navigation.state !== "idle"} />
               <h3>Importer des fichiers dédiés</h3>
               <GalleryBrowserUpload key={selected.id} galleryId={galleryId} directPublication galleryFolderName={selected.id} csrfToken={csrfToken} uploadEndpoint={`${apiBase}/${selected.id}/upload`} onUploadBatchComplete={() => revalidator.revalidate()} />
               <h3>Réutiliser des photos ou vidéos de la galerie</h3>

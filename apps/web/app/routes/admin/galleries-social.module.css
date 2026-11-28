@@ -35,3 +35,5 @@
 .position { display: grid; gap: 4px; color: #b4c2d2; font-size: .75rem; }
 .position select { color: #eef2f8; background: #10141d; border: 1px solid #354054; border-radius: 6px; padding: 6px; }
 .selectionNumber { margin-left: auto; flex: none; border-radius: 999px; min-width: 24px; padding: 3px 6px; text-align: center; background: #26384b; color: #71c7ff; }
+.videoPreviewControls { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid #303847; }
+.videoPreviewControls small { flex: 1; min-width: 180px; line-height: 1.45; }
