@@ -141,6 +141,8 @@ export default function AdminGalleryPreviewPage() {
         </section>
       )}
 
+      <SocialGallery social={social} base={`/api/admin/galleries/${galleryId}/social`} preview />
+
       {/* Gallery Section */}
       {(photos.length > 0 || videos.length > 0 || !social?.posts.length) && <section className={styles.gallerySection}>
         <h2 className={styles.sectionHeader}>La galerie</h2>
@@ -243,7 +245,6 @@ export default function AdminGalleryPreviewPage() {
         </div>
       )}
 
-      <SocialGallery social={social} base={`/api/admin/galleries/${galleryId}/social`} preview />
       <Footer common={common} lang="fr" />
     </div>
   );

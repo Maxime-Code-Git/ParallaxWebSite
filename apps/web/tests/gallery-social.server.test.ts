@@ -9,7 +9,7 @@ import { RouterContextProvider } from "react-router";
 import { createGallery, getGalleryById, getGalleryMediaList, publishGallery } from "../app/lib/gallery.server";
 import { closeGalleryDb, getGalleryDb } from "../app/lib/gallery-db.server";
 import { getGallerySessionStorage } from "../app/lib/gallery-auth.server";
-import { saveSocialSettings, getSocialGallery, saveSocialPost, setSocialPostStatus, getSocialPost, reuseGalleryMedia, deleteSocialPost, moveSocialAsset, deleteSocialAsset } from "../app/lib/gallery-social.server";
+import { saveSocialSettings, getSocialGallery, saveSocialPost, setSocialPostStatus, getSocialPost, reuseGalleryMedia, deleteSocialPost, moveSocialAsset, reorderSocialAssets, deleteSocialAsset } from "../app/lib/gallery-social.server";
 import { socialPostFolder } from "../app/lib/gallery-social-storage.server";
 import { initUploadSession, saveChunkStream, finalizeUpload } from "../app/lib/gallery-upload.server";
 import { generateGalleryMetadataExport, streamGalleryOriginalsZip } from "../app/lib/gallery-export.server";
@@ -140,6 +140,52 @@ describe("Social gallery deliveries", () => {
     expect(publishGallery(galleryId, getGalleryById(galleryId)!.revision, Date.now() + 86400000).status).toBe("published");
     setSocialPostStatus(galleryId, postId, "archived");
     expect(getGalleryById(galleryId)?.status).toBe("draft");
+  });
+
+  it("activates the social section when publishing a post and preserves explicitly hidden sections and descriptions", async () => {
+    getGalleryDb().prepare(`INSERT INTO gallery_media (id, gallery_id, media_type, sort_order, original_filename, mime_type, file_size, content_hash, is_ready, created_at, updated_at)
+      VALUES (?, ?, 'photo', 1, 'normal.jpg', 'image/jpeg', ?, 'normal', 1, ?, ?)`).run(crypto.randomUUID(), galleryId, photo.length, Date.now(), Date.now());
+    expect(getSocialGallery(galleryId, true).enabled).toBe(false);
+    await upload("test.jpg");
+    setSocialPostStatus(galleryId, postId, "published");
+    expect(getSocialGallery(galleryId, true)).toMatchObject({ enabled: true, posts: [{ id: postId }] });
+    // Published posts created before the fix may have no settings row.
+    getGalleryDb().prepare("DELETE FROM gallery_social_settings WHERE gallery_id = ?").run(galleryId);
+    expect(getSocialGallery(galleryId, true)).toMatchObject({ enabled: true, posts: [{ id: postId }] });
+    const legacyZip = await requestPost(undefined, cookie);
+    expect(legacyZip.status).toBe(200);
+    await legacyZip.arrayBuffer();
+    saveSocialSettings(galleryId, fields({ Instagram: "Texte conservé" }));
+    expect(getSocialGallery(galleryId, true).posts).toEqual([]);
+    expect((await requestPost()).status).toBe(404);
+    setSocialPostStatus(galleryId, postId, "published");
+    expect(getSocialGallery(galleryId, true)).toMatchObject({ enabled: true, descriptions: { Instagram: "Texte conservé" }, posts: [{ id: postId }] });
+  });
+
+  it("preserves selection order across photos and videos and saves a complete custom order", async () => {
+    await upload("first.jpg");
+    const video = Buffer.from("00000018667479706d70343200000000", "hex");
+    const originals = [
+      { id: crypto.randomUUID(), name: "a.jpg", type: "photo", mime: "image/jpeg", bytes: photo },
+      { id: crypto.randomUUID(), name: "z.mp4", type: "video", mime: "video/mp4", bytes: video },
+    ];
+    for (const [index, item] of originals.entries()) {
+      fs.writeFileSync(path.join(root, "media", galleryId, item.id), item.bytes);
+      getGalleryDb().prepare(`INSERT INTO gallery_media (id, gallery_id, media_type, sort_order, original_filename, mime_type, file_size, content_hash, is_ready, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(item.id, galleryId, item.type, index, item.name, item.mime, item.bytes.length, item.id, Date.now(), Date.now());
+    }
+    reuseGalleryMedia(galleryId, postId, [originals[1].id, originals[0].id]);
+    const { assets } = getSocialPost(galleryId, postId);
+    expect(assets.map(asset => asset.filename)).toEqual(["first.jpg", "z.mp4", "a.jpg"]);
+    expect(() => reorderSocialAssets(galleryId, postId, [assets[0].id, assets[0].id, assets[2].id])).toThrow("La liste des médias a changé");
+    reorderSocialAssets(galleryId, postId, [assets[2].id, assets[1].id, assets[0].id]);
+    await upload("added.jpg");
+    expect(getSocialPost(galleryId, postId).assets.map(asset => asset.filename)).toEqual(["a.jpg", "z.mp4", "first.jpg", "added.jpg"]);
+    setSocialPostStatus(galleryId, postId, "published");
+    const zip = Buffer.from(await (await requestPost()).arrayBuffer());
+    expect(zip.includes(Buffer.from("01-a.jpg"))).toBe(true);
+    expect(zip.includes(Buffer.from("02-z.mp4"))).toBe(true);
+    expect(zip.includes(Buffer.from("03-first.jpg"))).toBe(true);
   });
 
   it("rejects invalid platform formats and unrelated galleries", () => {

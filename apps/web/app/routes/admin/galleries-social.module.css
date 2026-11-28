@@ -25,3 +25,13 @@
 .form .pickerItem { display: flex; align-items: center; gap: 8px; padding: 7px; overflow-wrap: anywhere; }
 @media(max-width: 780px) { .workspace { grid-template-columns: 1fr; } }
 .pickerThumb { width: 44px; height: 44px; border-radius: 5px; object-fit: cover; background: #10141d; flex: none; }
+.visibility { color: #b3c5d8; line-height: 1.5; }
+.asset .dragHandle { flex: none; min-width: 0; cursor: grab; font-size: 1.45rem; color: #b3c5d8; padding: 4px; }
+.asset .dragHandle[draggable="false"] { cursor: default; opacity: .4; }
+.dropTarget { border-color: #42b2ff; background: #1c3449; }
+.assetThumb { width: 70px; height: 64px; flex: none; object-fit: cover; border-radius: 6px; background: #10141d; }
+.assetName { display: grid; gap: 4px; }
+.assetName small { color: #a6b1c2; font-size: .75rem; }
+.position { display: grid; gap: 4px; color: #b4c2d2; font-size: .75rem; }
+.position select { color: #eef2f8; background: #10141d; border: 1px solid #354054; border-radius: 6px; padding: 6px; }
+.selectionNumber { margin-left: auto; flex: none; border-radius: 999px; min-width: 24px; padding: 3px 6px; text-align: center; background: #26384b; color: #71c7ff; }

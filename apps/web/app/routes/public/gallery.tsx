@@ -323,6 +323,8 @@ export default function GalleryPage() {
         </section>
       )}
 
+      <SocialGallery social={social} base={`/api/gallery/${gallery.publicId}/social`} lang={lang} />
+
       {/* Main Gallery Section */}
       {(totalPhotos > 0 || videos.length > 0 || !social?.posts.length) && <section className={styles.gallerySection}>
         <h2 className={styles.sectionHeader}>
@@ -555,8 +557,6 @@ export default function GalleryPage() {
           </div>
         </section>
       )}
-
-      <SocialGallery social={social} base={`/api/gallery/${gallery.publicId}/social`} lang={lang} />
 
       {/* Logout Action */}
       <section className={styles.logoutArea}>

@@ -77,7 +77,7 @@ export function SocialGallery({ social, base, lang = "fr", preview = false }: { 
   const platforms = SOCIAL_PLATFORMS.filter(platform => social.posts.some(post => post.platform === platform) || social.descriptions[platform]);
   if (platforms.length === 0) return null;
   return (
-    <section className={styles.section}>
+    <section id="social-media" className={styles.section}>
       <details className={styles.outer}>
         <summary><span>{isEn ? "Social media" : "Réseaux sociaux"}</span><span className={styles.count}>{social.posts.length} {isEn ? (social.posts.length === 1 ? "post" : "posts") : (social.posts.length === 1 ? "publication" : "publications")}</span></summary>
         <div className={styles.platforms}>

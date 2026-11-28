@@ -42,3 +42,4 @@
 .post[data-platform="Facebook"], .post[data-platform="LinkedIn"] { display: flex; flex-direction: column; }
 .post[data-platform="Facebook"] .texts, .post[data-platform="LinkedIn"] .texts { order: 1; }
 .post[data-platform="Facebook"] .media, .post[data-platform="LinkedIn"] .media { order: 2; width: 100%; }
+.section { scroll-margin-top: 90px; }

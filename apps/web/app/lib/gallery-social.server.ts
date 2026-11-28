@@ -70,7 +70,7 @@ function toPost(galleryId: string, row: PostRow): SocialPost {
 
 export function getPublishedSocialPost(galleryId: string, postId: string): SocialPost | undefined {
   const settings = getGalleryDb().prepare("SELECT enabled FROM gallery_social_settings WHERE gallery_id = ?").get(galleryId) as { enabled: number } | undefined;
-  if (settings?.enabled !== 1) return;
+  if (settings?.enabled === 0) return;
   const row = getPostRow(galleryId, postId);
   if (row.status === "published") return toPost(galleryId, row);
 }
@@ -78,7 +78,7 @@ export function getPublishedSocialPost(galleryId: string, postId: string): Socia
 export function getSocialGallery(galleryId: string, publicOnly = false): SocialGallery {
   const db = getGalleryDb();
   const settings = db.prepare("SELECT enabled, descriptions FROM gallery_social_settings WHERE gallery_id = ?").get(galleryId) as { enabled: number; descriptions: string } | undefined;
-  const enabled = settings?.enabled === 1;
+  const enabled = settings ? settings.enabled === 1 : hasPublishedSocialPosts(galleryId);
   if (publicOnly && !enabled) return { enabled, descriptions: {}, posts: [] };
   const rows = db.prepare(`SELECT id, platform, format, title, caption, hashtags, account, notes, status, media_order
     FROM gallery_social_posts WHERE gallery_id = ? ${publicOnly ? "AND status = 'published'" : ""} ORDER BY sort_order, id`).all(galleryId) as unknown as PostRow[];
@@ -129,7 +129,19 @@ export function setSocialPostStatus(galleryId: string, postId: string, status: S
   const hadPublishedPosts = hasPublishedSocialPosts(galleryId);
   getPostRow(galleryId, postId);
   if (!["draft", "published", "archived"].includes(status)) throw new Error("Statut invalide.");
-  getGalleryDb().prepare("UPDATE gallery_social_posts SET status = ? WHERE gallery_id = ? AND id = ?").run(status, galleryId, postId);
+  const db = getGalleryDb();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("UPDATE gallery_social_posts SET status = ? WHERE gallery_id = ? AND id = ?").run(status, galleryId, postId);
+    if (status === "published") {
+      db.prepare(`INSERT INTO gallery_social_settings (gallery_id, enabled) VALUES (?, 1)
+        ON CONFLICT(gallery_id) DO UPDATE SET enabled = 1`).run(galleryId);
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
   if (hadPublishedPosts) unpublishEmptySocialGallery(galleryId);
 }
 
@@ -147,21 +159,32 @@ export function deleteSocialPost(galleryId: string, postId: string): void {
 }
 
 export function reuseGalleryMedia(galleryId: string, postId: string, mediaIds: string[]): void {
+  const existing = getSocialPost(galleryId, postId).assets.map(asset => asset.id);
+  const available = new Map(getGalleryMediaList(galleryId).map(item => [item.id, item]));
+  if (!mediaIds.length || new Set(mediaIds).size !== mediaIds.length || mediaIds.some(id => !available.has(id))) throw new Error("Sélection de médias invalide.");
   const folder = socialPostFolder(galleryId, postId, true);
-  const media = getGalleryMediaList(galleryId).filter(item => mediaIds.includes(item.id));
-  if (!media.length || media.length !== new Set(mediaIds).size) throw new Error("Sélection de médias invalide.");
-  for (const item of media) {
-    const dir = path.join(folder, item.media_type === "photo" ? "photos" : "videos");
-    const filename = sanitizeUploadFileName(item.original_filename);
-    const source = getGalleryOriginalPath(galleryId, item.id);
-    // APFS can clone existing media without duplicating its physical blocks.
-    let destination = path.join(dir, filename);
-    for (let index = 2; fs.existsSync(destination); index++) {
-      const ext = path.extname(filename);
-      destination = path.join(dir, `${path.basename(filename, ext)} (${index})${ext}`);
+  const created: string[] = [];
+  try {
+    for (const id of mediaIds) {
+      const item = available.get(id)!;
+      const dir = path.join(folder, item.media_type === "photo" ? "photos" : "videos");
+      const filename = sanitizeUploadFileName(item.original_filename);
+      const source = getGalleryOriginalPath(galleryId, item.id);
+      // APFS can clone existing media without duplicating its physical blocks.
+      let destination = path.join(dir, filename);
+      for (let index = 2; fs.existsSync(destination); index++) {
+        const ext = path.extname(filename);
+        destination = path.join(dir, `${path.basename(filename, ext)} (${index})${ext}`);
+      }
+      fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE);
+      created.push(destination);
+      fs.chmodSync(destination, 0o600);
+      existing.push(Buffer.from(`${item.media_type}:${path.basename(destination)}`).toString("base64url"));
     }
-    fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE);
-    fs.chmodSync(destination, 0o600);
+    saveAssetOrder(galleryId, postId, existing);
+  } catch (error) {
+    for (const destination of created) fs.rmSync(destination, { force: true });
+    throw error;
   }
 }
 
@@ -172,6 +195,7 @@ export function deleteSocialAsset(galleryId: string, postId: string, assetId: st
   const handle = openSocialAsset(galleryId, postId, asset);
   handle.close();
   fs.unlinkSync(handle.fullPath);
+  saveAssetOrder(galleryId, postId, getSocialPost(galleryId, postId).assets.map(item => item.id));
 }
 
 export function moveSocialAsset(galleryId: string, postId: string, assetId: string, direction: number): void {
@@ -180,8 +204,21 @@ export function moveSocialAsset(galleryId: string, postId: string, assetId: stri
   const target = index + direction;
   if (index < 0 || Math.abs(direction) !== 1 || target < 0 || target >= assets.length) return;
   [assets[index], assets[target]] = [assets[target], assets[index]];
+  saveAssetOrder(galleryId, postId, assets);
+}
+
+function saveAssetOrder(galleryId: string, postId: string, ids: string[]): void {
   getGalleryDb().prepare("UPDATE gallery_social_posts SET media_order = ? WHERE gallery_id = ? AND id = ?")
-    .run(JSON.stringify(assets), galleryId, postId);
+    .run(JSON.stringify(ids), galleryId, postId);
+}
+
+export function reorderSocialAssets(galleryId: string, postId: string, ids: string[]): void {
+  const current = getSocialPost(galleryId, postId).assets.map(asset => asset.id);
+  const valid = new Set(current);
+  if (ids.length !== current.length || new Set(ids).size !== ids.length || ids.some(id => !valid.has(id))) {
+    throw new Error("La liste des médias a changé. Actualisez la page avant de réorganiser.");
+  }
+  saveAssetOrder(galleryId, postId, ids);
 }
 
 export function moveSocialPost(galleryId: string, postId: string, direction: number): void {

@@ -1,10 +1,10 @@
-import { useState } from "react";
-import { Form, Link, redirect, useActionData, useLoaderData, useRevalidator, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
+import { useRef, useState } from "react";
+import { Form, Link, redirect, useActionData, useFetcher, useLoaderData, useRevalidator, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { requireValidAdminSession, createAdminHeaders } from "../../lib/admin-auth.server";
 import { readStrictFormUrlEncoded, validateOrigin } from "../../lib/security.server";
 import { constantTimeEqual } from "../../lib/auth.server";
 import { getGalleryById, getGalleryMediaList } from "../../lib/gallery.server";
-import { getSocialGallery, saveSocialSettings, saveSocialPost, setSocialPostStatus, deleteSocialPost, reuseGalleryMedia, deleteSocialAsset, moveSocialAsset, moveSocialPost } from "../../lib/gallery-social.server";
+import { getSocialGallery, saveSocialSettings, saveSocialPost, setSocialPostStatus, deleteSocialPost, reuseGalleryMedia, deleteSocialAsset, reorderSocialAssets, moveSocialAsset, moveSocialPost } from "../../lib/gallery-social.server";
 import { SOCIAL_PLATFORMS, SOCIAL_FORMATS, type SocialPost, type SocialPlatform } from "../../lib/gallery-social.shared";
 import { GalleryBrowserUpload } from "../../components/admin/GalleryBrowserUpload";
 import { SocialPostCard } from "../../components/public/SocialGallery";
@@ -24,6 +24,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   return Response.json({
     galleryId: gallery.id,
     title: gallery.title,
+    galleryStatus: gallery.status,
     social,
     selectedId,
     csrfToken: String(session.get("csrfToken") || ""),
@@ -67,6 +68,12 @@ export async function action({ request, params }: ActionFunctionArgs) {
         break;
       }
       case "removeAsset": deleteSocialAsset(gallery.id, postId, String(form.get("assetId"))); break;
+      case "reorderAssets": {
+        const ids: unknown = JSON.parse(String(form.get("assetIds") || "[]"));
+        if (!Array.isArray(ids) || ids.some(id => typeof id !== "string")) throw new Error("Ordre des médias invalide.");
+        reorderSocialAssets(gallery.id, postId, ids);
+        break;
+      }
       case "moveAsset": moveSocialAsset(gallery.id, postId, String(form.get("assetId")), Number(form.get("direction"))); break;
       case "movePost": moveSocialPost(gallery.id, postId, Number(form.get("direction"))); break;
       default: throw new Error("Action inconnue.");
@@ -78,7 +85,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
 }
 
 type LoaderData = {
-  galleryId: string; title: string; social: ReturnType<typeof getSocialGallery>; selectedId: string | null; csrfToken: string;
+  galleryId: string; title: string; galleryStatus: string; social: ReturnType<typeof getSocialGallery>; selectedId: string | null; csrfToken: string;
   media: { id: string; filename: string; type: "photo" | "video" }[];
 };
 
@@ -117,6 +124,7 @@ function MediaPicker({ galleryId, media, postId, csrfToken }: { galleryId: strin
         <input type="checkbox" checked={selected.includes(item.id)} onChange={event => setSelected(old => event.target.checked ? [...old, item.id] : old.filter(id => id !== item.id))} />
         {item.type === "photo" && <img src={`/api/admin/galleries/${galleryId}/media/${item.id}?width=480&format=webp`} alt="" loading="lazy" className={socialStyles.pickerThumb} />}
         <span>{item.type === "photo" ? "Photo" : "Vidéo"} · {item.filename}</span>
+        {selected.includes(item.id) && <span className={socialStyles.selectionNumber}>{selected.indexOf(item.id) + 1}</span>}
       </label>)}
       {!media.length && <p>Aucun média disponible dans la galerie.</p>}
     </div>
@@ -124,15 +132,75 @@ function MediaPicker({ galleryId, media, postId, csrfToken }: { galleryId: strin
   </Form>;
 }
 
+function MediaOrder({ post, apiBase, csrfToken }: { post: SocialPost; apiBase: string; csrfToken: string }) {
+  const fetcher = useFetcher<{ success?: boolean; error?: string }>();
+  const dragged = useRef<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const saving = fetcher.state !== "idle";
+  const move = (id: string, position: number) => {
+    const ids = post.assets.map(asset => asset.id);
+    const from = ids.indexOf(id);
+    if (saving || from < 0 || from === position || position < 0 || position >= ids.length) return;
+    ids.splice(from, 1);
+    ids.splice(position, 0, id);
+    fetcher.submit({ csrfToken, intent: "reorderAssets", postId: post.id, assetIds: JSON.stringify(ids) }, { method: "post" });
+  };
+  return <>
+    <p>Glissez les médias pour changer leur ordre ou choisissez leur position. L'ordre est enregistré automatiquement pour l'aperçu client et le ZIP.</p>
+    {fetcher.data?.error && <p role="alert" className={styles.alertError}>{fetcher.data.error}</p>}
+    {saving && <p role="status">Enregistrement de l'ordre…</p>}
+    <div className={socialStyles.assetList}>
+      {post.assets.map((asset, index) => <div key={asset.id}
+        className={`${socialStyles.asset} ${dropTarget === asset.id ? socialStyles.dropTarget : ""}`}
+        onDragOver={event => { if (!saving && dragged.current) { event.preventDefault(); setDropTarget(asset.id); } }}
+        onDrop={event => {
+          event.preventDefault();
+          if (dragged.current) move(dragged.current, index);
+          dragged.current = null;
+          setDropTarget(null);
+        }}>
+        <span className={socialStyles.dragHandle} draggable={!saving && post.assets.length > 1}
+          title="Glisser pour réorganiser" onDragStart={event => {
+            dragged.current = asset.id;
+            event.dataTransfer.effectAllowed = "move";
+            event.dataTransfer.setData("text/plain", asset.id);
+          }}
+          onDragEnd={() => { dragged.current = null; setDropTarget(null); }}>⠿</span>
+        {asset.type === "photo"
+          ? <img className={socialStyles.assetThumb} src={`${apiBase}/${post.id}/${asset.id}`} alt="" loading="lazy" draggable={false} />
+          : <video className={socialStyles.assetThumb} src={`${apiBase}/${post.id}/${asset.id}`} muted playsInline preload="metadata" />}
+        <span className={socialStyles.assetName}>{asset.filename}<small>{asset.type === "photo" ? "Photo" : "Vidéo"}</small></span>
+        <label className={socialStyles.position}>Position
+          <select disabled={saving} aria-label={`Position de ${asset.filename}`} value={index + 1} onChange={event => move(asset.id, Number(event.target.value) - 1)}>
+            {post.assets.map((_, position) => <option key={position} value={position + 1}>{position + 1}</option>)}
+          </select>
+        </label>
+        <div className={socialStyles.orderButtons}>
+          <button type="button" disabled={saving || index === 0} aria-label={`Monter ${asset.filename}`} onClick={() => move(asset.id, index - 1)}>↑</button>
+          <button type="button" disabled={saving || index === post.assets.length - 1} aria-label={`Descendre ${asset.filename}`} onClick={() => move(asset.id, index + 1)}>↓</button>
+        </div>
+        <Form method="post" onSubmit={event => { if (!window.confirm("Supprimer ce fichier dédié du Mac mini ?")) event.preventDefault(); }}>
+          <input type="hidden" name="csrfToken" value={csrfToken} />
+          <input type="hidden" name="intent" value="removeAsset" />
+          <input type="hidden" name="postId" value={post.id} />
+          <input type="hidden" name="assetId" value={asset.id} />
+          <button disabled={saving} className={`${styles.btn} ${styles.btnDanger} ${styles.btnSmall}`}>Supprimer</button>
+        </Form>
+      </div>)}
+    </div>
+  </>;
+}
+
 const STATUS = { draft: "Brouillon", published: "Publié", archived: "Archivé" };
 
 export default function GallerySocialAdmin() {
-  const { galleryId, title, social, selectedId, csrfToken, media } = useLoaderData<LoaderData>();
+  const { galleryId, title, galleryStatus, social, selectedId, csrfToken, media } = useLoaderData<LoaderData>();
   const feedback = useActionData<{ success?: boolean; error?: string }>();
   const revalidator = useRevalidator();
   const base = `/admin/galleries/${galleryId}/social`;
   const apiBase = `/api/admin/galleries/${galleryId}/social`;
   const selected = social.posts.find(post => post.id === selectedId);
+  const publishedCount = social.posts.filter(post => post.status === "published").length;
   const hidden = (intent: string, postId?: string) => <>
     <input type="hidden" name="csrfToken" value={csrfToken} />
     <input type="hidden" name="intent" value={intent} />
@@ -147,6 +215,13 @@ export default function GallerySocialAdmin() {
       {feedback?.success && <p role="status" className={styles.alertSuccess}>Modifications enregistrées.</p>}
       <section className={styles.sectionCard}>
         <h2>Visibilité et textes par réseau</h2>
+        <p className={socialStyles.visibility}>
+          {social.enabled
+            ? publishedCount > 0 ? `${publishedCount} publication(s) publiée(s) dans la section.` : "La section est activée. Publiez un post pour l'afficher."
+            : publishedCount > 0 ? "Des publications sont publiées mais la section est masquée. Cochez la case et enregistrez pour les afficher." : "La section est désactivée."}
+          {galleryStatus !== "published" && " La galerie elle-même doit être publiée pour être accessible au client."}
+        </p>
+        <Link className={`${styles.btn} ${styles.btnSecondary}`} to={`/admin/galleries/${galleryId}/preview#social-media`}>Voir l'aperçu client</Link>
         <Form method="post" className={socialStyles.form} key={JSON.stringify([social.enabled, social.descriptions])}>
           {hidden("settings")}
           <label className={socialStyles.switch}><input type="checkbox" name="enabled" defaultChecked={social.enabled} /> Activer les réseaux sociaux dans cette galerie client</label>
@@ -183,7 +258,8 @@ export default function GallerySocialAdmin() {
             {selected && <div className={socialStyles.statusActions}>
               <Form method="post">
                 {hidden("status", selected.id)}
-                <button className={`${styles.btn} ${styles.btnSecondary}`} name="status" value={selected.status === "published" ? "draft" : "published"}>{selected.status === "published" ? "Repasser en brouillon" : "Publier dans la galerie"}</button>
+                {selected.status === "published" && !social.enabled && <button className={`${styles.btn} ${styles.btnPrimary}`} name="status" value="published">Activer et afficher la section</button>}
+                <button className={`${styles.btn} ${styles.btnSecondary}`} name="status" value={selected.status === "published" ? "draft" : "published"}>{selected.status === "published" ? "Repasser en brouillon" : social.enabled ? "Publier dans la galerie" : "Publier et activer la section"}</button>
                 <button className={`${styles.btn} ${styles.btnSecondary}`} name="status" value={selected.status === "archived" ? "draft" : "archived"}>{selected.status === "archived" ? "Restaurer en brouillon" : "Archiver"}</button>
               </Form>
               <Form method="post" onSubmit={event => { if (!window.confirm("Supprimer définitivement cette publication et ses fichiers du Mac mini ?")) event.preventDefault(); }}>
@@ -196,17 +272,7 @@ export default function GallerySocialAdmin() {
           {selected && <>
             <section className={styles.sectionCard}>
               <h2>Médias de la publication</h2>
-              <p>Ordre de lecture et de téléchargement. Les copies réutilisées sont indépendantes de la galerie normale.</p>
-              <div className={socialStyles.assetList}>{selected.assets.map((asset, index) => <div key={asset.id} className={socialStyles.asset}>
-                <span>{index + 1}. {asset.filename}</span>
-                <Form method="post" className={socialStyles.orderButtons}>{hidden("moveAsset", selected.id)}<input type="hidden" name="assetId" value={asset.id} />
-                  <button name="direction" value="-1" disabled={index === 0} aria-label="Monter le média">↑</button><button name="direction" value="1" disabled={index === selected.assets.length - 1} aria-label="Descendre le média">↓</button>
-                </Form>
-                <Form method="post" onSubmit={event => { if (!window.confirm("Supprimer ce fichier dédié du Mac mini ?")) event.preventDefault(); }}>
-                  {hidden("removeAsset", selected.id)}<input type="hidden" name="assetId" value={asset.id} />
-                  <button className={`${styles.btn} ${styles.btnDanger} ${styles.btnSmall}`}>Supprimer</button>
-                </Form>
-              </div>)}</div>
+              <MediaOrder key={selected.id} post={selected} apiBase={apiBase} csrfToken={csrfToken} />
               <h3>Importer des fichiers dédiés</h3>
               <GalleryBrowserUpload key={selected.id} galleryId={galleryId} directPublication galleryFolderName={selected.id} csrfToken={csrfToken} uploadEndpoint={`${apiBase}/${selected.id}/upload`} onUploadBatchComplete={() => revalidator.revalidate()} />
               <h3>Réutiliser des photos ou vidéos de la galerie</h3>

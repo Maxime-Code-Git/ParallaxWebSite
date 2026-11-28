@@ -33,8 +33,8 @@ export function socialPostFolder(galleryId: string, postId: string, create = fal
 
 export function hasPublishedSocialPosts(galleryId: string): boolean {
   return Boolean(getGalleryDb().prepare(`SELECT 1 FROM gallery_social_posts p
-    JOIN gallery_social_settings s ON s.gallery_id = p.gallery_id
-    WHERE p.gallery_id = ? AND p.status = 'published' AND s.enabled = 1 LIMIT 1`).get(galleryId));
+    LEFT JOIN gallery_social_settings s ON s.gallery_id = p.gallery_id
+    WHERE p.gallery_id = ? AND p.status = 'published' AND COALESCE(s.enabled, 1) = 1 LIMIT 1`).get(galleryId));
 }
 
 export function unpublishEmptySocialGallery(galleryId: string): void {
