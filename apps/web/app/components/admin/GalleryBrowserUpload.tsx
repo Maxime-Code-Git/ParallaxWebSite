@@ -17,6 +17,8 @@ export interface UploadQueueItem {
 
 interface GalleryBrowserUploadProps {
   galleryId: string;
+  uploadEndpoint?: string;
+  directPublication?: boolean;
   csrfToken: string;
   galleryFolderName: string;
   onUploadBatchComplete: (folderName: string) => void;
@@ -113,6 +115,8 @@ async function fetchWithRetry(
 
 export function GalleryBrowserUpload({
   galleryId,
+  uploadEndpoint = `/api/admin/gallery-upload/${galleryId}`,
+  directPublication = false,
   csrfToken,
   galleryFolderName,
   onUploadBatchComplete,
@@ -217,7 +221,7 @@ function generateUploadUUID(): string {
 
     // Step 1: Init or check existing session idempotently with stable uploadId
     const initRes = await fetchWithRetry(
-      `/api/admin/gallery-upload/${galleryId}?action=init`,
+      `${uploadEndpoint}?action=init`,
       {
         method: "POST",
         headers: {
@@ -282,7 +286,7 @@ function generateUploadUUID(): string {
       const chunkBlob = file.slice(start, end);
 
       await fetchWithRetry(
-        `/api/admin/gallery-upload/${galleryId}?action=chunk`,
+        `${uploadEndpoint}?action=chunk`,
         {
           method: "POST",
           headers: {
@@ -317,7 +321,7 @@ function generateUploadUUID(): string {
     );
 
     await fetchWithRetry(
-      `/api/admin/gallery-upload/${galleryId}?action=finalize`,
+      `${uploadEndpoint}?action=finalize`,
       {
         method: "POST",
         headers: {
@@ -391,7 +395,7 @@ function generateUploadUUID(): string {
 
     isProcessingRef.current = false;
     setIsProcessing(false);
-  }, [galleryId, csrfToken]);
+  }, [uploadEndpoint, csrfToken]);
 
   useEffect(() => {
     const hasPending = queue.some((q) => q.status === "pending");
@@ -431,7 +435,7 @@ function generateUploadUUID(): string {
   const cancelItem = async (id: string, uploadId?: string) => {
     if (uploadId) {
       try {
-        await fetch(`/api/admin/gallery-upload/${galleryId}?action=cancel&uploadId=${uploadId}`, {
+        await fetch(`${uploadEndpoint}?action=cancel&uploadId=${uploadId}`, {
           method: "POST",
           headers: { "X-CSRF-Token": csrfToken },
         });
@@ -605,8 +609,8 @@ function generateUploadUUID(): string {
 
           {batchCompleted && errorItems === 0 && (
             <p role="status" className={styles.successMessage}>
-              ✓ Tous les fichiers ont été envoyés avec succès ({completedPhotos} photo(s), {completedVideos} vidéo(s)) dans le dossier de la galerie ({galleryFolderName}).
-              L'analyse a été déclenchée ci-dessous.
+              ✓ Tous les fichiers ont été envoyés avec succès ({completedPhotos} photo(s), {completedVideos} vidéo(s)).
+              {directPublication ? " Ils sont disponibles dans la publication." : ` Dossier de la galerie : ${galleryFolderName}. L'analyse a été déclenchée ci-dessous.`}
             </p>
           )}
 

@@ -59,6 +59,7 @@ export default [
   route("admin/galleries", "routes/admin/galleries-list.tsx"),
   route("admin/galleries/new", "routes/admin/galleries-new.tsx"),
   route("admin/galleries/:id", "routes/admin/galleries-edit.tsx"),
+  route("admin/galleries/:id/social", "routes/admin/galleries-social.tsx"),
   route("admin/galleries/:id/preview", "routes/admin/galleries-preview.tsx"),
   route("admin/data-retention", "routes/admin/data-retention.tsx"),
   route("admin/data-retention/settings", "routes/admin/data-retention-settings.tsx"),
@@ -83,7 +84,11 @@ export default [
   route("api/gallery/:publicId/download/original/:mediaId", "routes/api/gallery-download-original.ts"),
   route("api/gallery/:publicId/download", "routes/api/gallery-download.ts"),
 
+  route("api/gallery/:publicId/social/:postId/:assetId?", "routes/api/gallery-social.ts", { id: "client-gallery-social" }),
+
   // Admin Gallery APIs
+  route("api/admin/galleries/:id/social/:postId/upload", "routes/api/admin-gallery-upload.ts", { id: "admin-social-upload" }),
+  route("api/admin/galleries/:id/social/:postId/:assetId?", "routes/api/gallery-social.ts", { id: "admin-gallery-social" }),
   route("api/admin/gallery-upload/:id", "routes/api/admin-gallery-upload.ts", { id: "api-gallery-upload" }),
   route("api/admin/galleries/:id/upload", "routes/api/admin-gallery-upload.ts", { id: "api-galleries-id-upload" }),
   route("api/admin/galleries/:id/import", "routes/api/admin-gallery-import.ts"),

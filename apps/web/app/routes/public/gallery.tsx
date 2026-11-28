@@ -24,6 +24,9 @@ import {
 import { buildPhotoSrcSet } from "../../lib/gallery-media.shared";
 import { hasGalleryVideoPreview } from "../../lib/gallery-video-preview.server";
 import styles from "./gallery.module.css";
+import { SocialGallery } from "../../components/public/SocialGallery";
+import { getSocialGallery } from "../../lib/gallery-social.server";
+import type { SocialGallery as SocialGalleryData } from "../../lib/gallery-social.shared";
 
 export interface ClientPhotoItem {
   id: string;
@@ -44,6 +47,7 @@ interface LoaderData {
   lang: "fr" | "en";
   gallery: ReturnType<typeof formatPublicGalleryDto>;
   initialPhotos: ClientPhotoItem[];
+  social?: SocialGalleryData;
   videos: ClientVideoItem[];
   totalPhotos: number;
   hasMorePhotos: boolean;
@@ -116,6 +120,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       lang,
       gallery: dto,
       initialPhotos,
+      social: getSocialGallery(gallery.id, true),
       videos,
       totalPhotos: photoPagination.total,
       hasMorePhotos: photoPagination.hasMore,
@@ -133,6 +138,7 @@ export default function GalleryPage() {
     lang,
     gallery,
     initialPhotos,
+    social,
     videos,
     totalPhotos,
     hasMorePhotos,
@@ -318,7 +324,7 @@ export default function GalleryPage() {
       )}
 
       {/* Main Gallery Section */}
-      <section className={styles.gallerySection}>
+      {(totalPhotos > 0 || videos.length > 0 || !social?.posts.length) && <section className={styles.gallerySection}>
         <h2 className={styles.sectionHeader}>
           {isEn ? "The Gallery" : "La galerie"}
         </h2>
@@ -499,7 +505,7 @@ export default function GalleryPage() {
             </div>
           </>
         )}
-      </section>
+      </section>}
 
       {/* Videos Section */}
       {videos.length > 0 && (
@@ -549,6 +555,8 @@ export default function GalleryPage() {
           </div>
         </section>
       )}
+
+      <SocialGallery social={social} base={`/api/gallery/${gallery.publicId}/social`} lang={lang} />
 
       {/* Logout Action */}
       <section className={styles.logoutArea}>

@@ -22,10 +22,14 @@ import { getSiteContent } from "../../lib/site-content.server";
 import { Header } from "../../components/public/Header";
 import { Footer } from "../../components/public/Footer";
 import styles from "../public/gallery.module.css";
+import { SocialGallery } from "../../components/public/SocialGallery";
+import { getSocialGallery } from "../../lib/gallery-social.server";
+import type { SocialGallery as SocialGalleryData } from "../../lib/gallery-social.shared";
 
 interface LoaderData {
   gallery: ReturnType<typeof formatPublicGalleryDto>;
   galleryId: string;
+  social?: SocialGalleryData;
   photos: {
     id: string;
     originalFilename: string;
@@ -79,6 +83,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     {
       gallery: dto,
       galleryId: gallery.id,
+      social: getSocialGallery(gallery.id, true),
       photos,
       videos,
       common,
@@ -88,7 +93,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 }
 
 export default function AdminGalleryPreviewPage() {
-  const { gallery, galleryId, photos, videos, common } = useLoaderData<LoaderData>();
+  const { gallery, galleryId, photos, videos, common, social } = useLoaderData<LoaderData>();
   const [activePhotoIndex, setActivePhotoIndex] = useState<number | null>(null);
 
   const activePhoto = activePhotoIndex !== null ? photos[activePhotoIndex] : null;
@@ -137,7 +142,7 @@ export default function AdminGalleryPreviewPage() {
       )}
 
       {/* Gallery Section */}
-      <section className={styles.gallerySection}>
+      {(photos.length > 0 || videos.length > 0 || !social?.posts.length) && <section className={styles.gallerySection}>
         <h2 className={styles.sectionHeader}>La galerie</h2>
 
         {photos.length === 0 ? (
@@ -181,7 +186,7 @@ export default function AdminGalleryPreviewPage() {
             })}
           </div>
         )}
-      </section>
+      </section>}
 
       {/* Videos Section */}
       {videos.length > 0 && (
@@ -238,6 +243,7 @@ export default function AdminGalleryPreviewPage() {
         </div>
       )}
 
+      <SocialGallery social={social} base={`/api/admin/galleries/${galleryId}/social`} preview />
       <Footer common={common} lang="fr" />
     </div>
   );

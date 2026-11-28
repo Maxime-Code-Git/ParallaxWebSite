@@ -10,6 +10,7 @@ import {
 import { deleteStoredGalleryMediaFiles, isGalleryPhotoPreviewProcessing } from "./gallery-preview.server";
 import { isGalleryVideoPreviewProcessing } from "./gallery-video-preview.server";
 import { computeGalleryFolderName, createGalleryFolderOnDisk } from "./gallery-folder.server";
+import { hasPublishedSocialPosts } from "./gallery-social-storage.server";
 
 export class GalleryCodeNotFoundError extends Error {
   constructor(message = "Code d'accès introuvable pour cette galerie.", options?: ErrorOptions) {
@@ -477,7 +478,7 @@ export function publishGallery(
     SELECT COUNT(*) as count FROM gallery_media WHERE gallery_id = ? AND is_ready = 1
   `).get(galleryId) as { count: number };
 
-  if (mediaCount.count === 0) {
+  if (mediaCount.count === 0 && !hasPublishedSocialPosts(galleryId)) {
     throw new GalleryValidationError("Impossible de publier : la galerie ne contient aucun media pret.");
   }
 
@@ -816,7 +817,7 @@ function deleteGalleryMedia(
 
   let newStatus = currentGallery.status;
   let unpublishNotice = false;
-  if (remainingMediaCount === 0 && currentGallery.status === "published") {
+  if (remainingMediaCount === 0 && currentGallery.status === "published" && !hasPublishedSocialPosts(galleryId)) {
     newStatus = "draft";
     unpublishNotice = true;
   }

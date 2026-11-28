@@ -1,0 +1,204 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { getGalleryDb } from "./gallery-db.server";
+import { ENV } from "./env.server";
+import { getGalleryMediaList } from "./gallery.server";
+import { getGalleryOriginalPath } from "./gallery-preview.server";
+import { openSecureMediaFile } from "./media-utils.server";
+import { socialPostFolder, hasPublishedSocialPosts, unpublishEmptySocialGallery } from "./gallery-social-storage.server";
+import { detectMimeType, sanitizeUploadFileName, hasOngoingGalleryUploadFinalization } from "./gallery-upload.server";
+import { SOCIAL_FORMATS, SOCIAL_PLATFORMS, type SocialGallery, type SocialPost, type SocialAsset, type SocialPlatform } from "./gallery-social.shared";
+
+interface PostRow extends Omit<SocialPost, "assets"> {
+  media_order: string;
+}
+
+function getPostRow(galleryId: string, postId: string): PostRow {
+  const row = getGalleryDb().prepare("SELECT id, platform, format, title, caption, hashtags, account, notes, status, media_order FROM gallery_social_posts WHERE gallery_id = ? AND id = ?").get(galleryId, postId) as unknown as PostRow | undefined;
+  if (!row) throw new Error("Publication introuvable.");
+  return row;
+}
+
+function assetSegments(galleryId: string, postId: string, asset: SocialAsset): string[] {
+  return [galleryId, ".social", postId, asset.type === "photo" ? "photos" : "videos", asset.filename];
+}
+
+export function openSocialAsset(galleryId: string, postId: string, asset: SocialAsset) {
+  return openSecureMediaFile(ENV.GALLERY_MEDIA_PATH, assetSegments(galleryId, postId, asset));
+}
+
+function listAssets(galleryId: string, row: PostRow): SocialAsset[] {
+  const folder = socialPostFolder(galleryId, row.id);
+  const assets: SocialAsset[] = [];
+  for (const type of ["photo", "video"] as const) {
+    const dir = path.join(folder, type === "photo" ? "photos" : "videos");
+    if (!fs.existsSync(dir)) continue;
+    const stat = fs.lstatSync(dir);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Dossier de médias invalide.");
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || entry.name.startsWith(".")) continue;
+      const id = Buffer.from(`${type}:${entry.name}`).toString("base64url");
+      const handle = openSocialAsset(galleryId, row.id, { id, filename: entry.name, type, mime: "", size: 0 });
+      try {
+        const header = Buffer.alloc(1024);
+        const read = fs.readSync(handle.fd, header, 0, header.length, 0);
+        const mime = detectMimeType(header.subarray(0, read));
+        if (mime?.startsWith(type === "photo" ? "image/" : "video/")) {
+          assets.push({ id, filename: entry.name, type, mime, size: handle.size });
+        }
+      } finally {
+        handle.close();
+      }
+    }
+  }
+  const order = JSON.parse(row.media_order) as string[];
+  const positions = new Map(order.map((id, index) => [id, index]));
+  return assets.sort((a, b) => (positions.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (positions.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+    || a.filename.localeCompare(b.filename, "fr", { numeric: true }));
+}
+
+export function getSocialPost(galleryId: string, postId: string): SocialPost {
+  const row = getPostRow(galleryId, postId);
+  return toPost(galleryId, row);
+}
+
+function toPost(galleryId: string, row: PostRow): SocialPost {
+  const { id, platform, format, title, caption, hashtags, account, notes, status } = row;
+  return { id, platform, format, title, caption, hashtags, account, notes, status, assets: listAssets(galleryId, row) };
+}
+
+export function getPublishedSocialPost(galleryId: string, postId: string): SocialPost | undefined {
+  const settings = getGalleryDb().prepare("SELECT enabled FROM gallery_social_settings WHERE gallery_id = ?").get(galleryId) as { enabled: number } | undefined;
+  if (settings?.enabled !== 1) return;
+  const row = getPostRow(galleryId, postId);
+  if (row.status === "published") return toPost(galleryId, row);
+}
+
+export function getSocialGallery(galleryId: string, publicOnly = false): SocialGallery {
+  const db = getGalleryDb();
+  const settings = db.prepare("SELECT enabled, descriptions FROM gallery_social_settings WHERE gallery_id = ?").get(galleryId) as { enabled: number; descriptions: string } | undefined;
+  const enabled = settings?.enabled === 1;
+  if (publicOnly && !enabled) return { enabled, descriptions: {}, posts: [] };
+  const rows = db.prepare(`SELECT id, platform, format, title, caption, hashtags, account, notes, status, media_order
+    FROM gallery_social_posts WHERE gallery_id = ? ${publicOnly ? "AND status = 'published'" : ""} ORDER BY sort_order, id`).all(galleryId) as unknown as PostRow[];
+  return {
+    enabled,
+    descriptions: settings ? JSON.parse(settings.descriptions) : {},
+    posts: rows.map(row => toPost(galleryId, row)),
+  };
+}
+
+function field(form: FormData, name: string, max: number): string {
+  const value = form.get(name);
+  if (typeof value !== "string") return "";
+  if (value.length > max) throw new Error(`Champ trop long (maximum ${max} caractères).`);
+  return value.trim();
+}
+
+export function saveSocialSettings(galleryId: string, form: FormData): void {
+  const hadPublishedPosts = hasPublishedSocialPosts(galleryId);
+  const descriptions = Object.fromEntries(SOCIAL_PLATFORMS.map(platform => [platform, field(form, platform, 2000)]));
+  getGalleryDb().prepare(`INSERT INTO gallery_social_settings (gallery_id, enabled, descriptions) VALUES (?, ?, ?)
+    ON CONFLICT(gallery_id) DO UPDATE SET enabled = excluded.enabled, descriptions = excluded.descriptions`)
+    .run(galleryId, form.get("enabled") === "on" ? 1 : 0, JSON.stringify(descriptions));
+  if (hadPublishedPosts) unpublishEmptySocialGallery(galleryId);
+}
+
+export function saveSocialPost(galleryId: string, form: FormData, postId?: string): string {
+  const platform = field(form, "platform", 30) as SocialPlatform;
+  const format = field(form, "format", 30);
+  if (!SOCIAL_PLATFORMS.includes(platform) || !(SOCIAL_FORMATS[platform] as readonly string[]).includes(format)) throw new Error("Format de publication invalide.");
+  const title = field(form, "title", 160);
+  if (!title) throw new Error("Le titre de la publication est obligatoire.");
+  const values = [platform, format, title, field(form, "caption", 10000), field(form, "hashtags", 4000), field(form, "account", 160), field(form, "notes", 4000)];
+  const db = getGalleryDb();
+  if (postId) {
+    getPostRow(galleryId, postId);
+    db.prepare("UPDATE gallery_social_posts SET platform=?, format=?, title=?, caption=?, hashtags=?, account=?, notes=? WHERE gallery_id=? AND id=?").run(...values, galleryId, postId);
+    return postId;
+  }
+  const id = crypto.randomUUID();
+  db.prepare(`INSERT INTO gallery_social_posts (id, gallery_id, platform, format, title, caption, hashtags, account, notes, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM gallery_social_posts WHERE gallery_id=?))`)
+    .run(id, galleryId, ...values, galleryId);
+  return id;
+}
+
+export function setSocialPostStatus(galleryId: string, postId: string, status: SocialPost["status"]): void {
+  const hadPublishedPosts = hasPublishedSocialPosts(galleryId);
+  getPostRow(galleryId, postId);
+  if (!["draft", "published", "archived"].includes(status)) throw new Error("Statut invalide.");
+  getGalleryDb().prepare("UPDATE gallery_social_posts SET status = ? WHERE gallery_id = ? AND id = ?").run(status, galleryId, postId);
+  if (hadPublishedPosts) unpublishEmptySocialGallery(galleryId);
+}
+
+function assertNotFinalizing(galleryId: string, postId: string) {
+  if (hasOngoingGalleryUploadFinalization(`${galleryId}/${postId}`)) throw new Error("Un transfert est en cours. Réessayez dans un instant.");
+}
+
+export function deleteSocialPost(galleryId: string, postId: string): void {
+  const hadPublishedPosts = hasPublishedSocialPosts(galleryId);
+  assertNotFinalizing(galleryId, postId);
+  const folder = socialPostFolder(galleryId, postId);
+  fs.rmSync(folder, { recursive: true, force: true });
+  getGalleryDb().prepare("DELETE FROM gallery_social_posts WHERE gallery_id = ? AND id = ?").run(galleryId, postId);
+  if (hadPublishedPosts) unpublishEmptySocialGallery(galleryId);
+}
+
+export function reuseGalleryMedia(galleryId: string, postId: string, mediaIds: string[]): void {
+  const folder = socialPostFolder(galleryId, postId, true);
+  const media = getGalleryMediaList(galleryId).filter(item => mediaIds.includes(item.id));
+  if (!media.length || media.length !== new Set(mediaIds).size) throw new Error("Sélection de médias invalide.");
+  for (const item of media) {
+    const dir = path.join(folder, item.media_type === "photo" ? "photos" : "videos");
+    const filename = sanitizeUploadFileName(item.original_filename);
+    const source = getGalleryOriginalPath(galleryId, item.id);
+    // APFS can clone existing media without duplicating its physical blocks.
+    let destination = path.join(dir, filename);
+    for (let index = 2; fs.existsSync(destination); index++) {
+      const ext = path.extname(filename);
+      destination = path.join(dir, `${path.basename(filename, ext)} (${index})${ext}`);
+    }
+    fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE);
+    fs.chmodSync(destination, 0o600);
+  }
+}
+
+export function deleteSocialAsset(galleryId: string, postId: string, assetId: string): void {
+  assertNotFinalizing(galleryId, postId);
+  const asset = getSocialPost(galleryId, postId).assets.find(item => item.id === assetId);
+  if (!asset) throw new Error("Média introuvable.");
+  const handle = openSocialAsset(galleryId, postId, asset);
+  handle.close();
+  fs.unlinkSync(handle.fullPath);
+}
+
+export function moveSocialAsset(galleryId: string, postId: string, assetId: string, direction: number): void {
+  const assets = getSocialPost(galleryId, postId).assets.map(asset => asset.id);
+  const index = assets.indexOf(assetId);
+  const target = index + direction;
+  if (index < 0 || Math.abs(direction) !== 1 || target < 0 || target >= assets.length) return;
+  [assets[index], assets[target]] = [assets[target], assets[index]];
+  getGalleryDb().prepare("UPDATE gallery_social_posts SET media_order = ? WHERE gallery_id = ? AND id = ?")
+    .run(JSON.stringify(assets), galleryId, postId);
+}
+
+export function moveSocialPost(galleryId: string, postId: string, direction: number): void {
+  const db = getGalleryDb();
+  const posts = db.prepare("SELECT id, sort_order FROM gallery_social_posts WHERE gallery_id = ? AND platform = ? ORDER BY sort_order, id")
+    .all(galleryId, getPostRow(galleryId, postId).platform) as { id: string; sort_order: number }[];
+  const index = posts.findIndex(post => post.id === postId);
+  const target = index + direction;
+  if (Math.abs(direction) !== 1 || !posts[target]) return;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const update = db.prepare("UPDATE gallery_social_posts SET sort_order = ? WHERE id = ?");
+    update.run(posts[target].sort_order, postId);
+    update.run(posts[index].sort_order, posts[target].id);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}

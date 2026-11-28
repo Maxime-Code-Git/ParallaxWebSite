@@ -1,0 +1,44 @@
+.section { max-width: 1280px; padding: 32px 24px 64px; margin: 0 auto; color: #eef2f8; }
+.outer, .platform { border: 1px solid #303847; border-radius: 16px; background: #151a24; overflow: hidden; }
+.outer > summary, .platform > summary { display: flex; align-items: center; gap: 12px; padding: 20px; cursor: pointer; font-weight: 600; list-style: none; }
+.outer > summary { font-size: 1.35rem; }
+.outer > summary::-webkit-details-marker, .platform > summary::-webkit-details-marker { display: none; }
+.outer > summary::before, .platform > summary::before { content: "›"; font-size: 1.5rem; color: #42b2ff; transition: transform .15s; }
+.outer[open] > summary::before, .platform[open] > summary::before { transform: rotate(90deg); }
+.count { margin-left: auto; font-size: .8rem; color: #a6b1c2; font-weight: 400; }
+.platforms { padding: 0 16px 16px; display: grid; gap: 12px; }
+.platform { background: #10151e; }
+.platformDescription { margin: 0 20px 16px; color: #a6b1c2; white-space: pre-wrap; }
+.grid { padding: 0 16px 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr)); gap: 20px; align-items: start; }
+.post { background: #191f2b; border: 1px solid #303847; border-radius: 14px; overflow: hidden; min-width: 0; width: 100%; max-width: 620px; margin-inline: auto; }
+.postHeading { padding: 16px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.postHeading h3 { font-size: 1.08rem; margin: 5px 0; overflow-wrap: anywhere; }
+.format { color: #55baff; font-size: .75rem; }
+.download { border: 1px solid #299de8; color: #71c7ff; padding: 9px 13px; border-radius: 24px; font-size: .83rem; text-decoration: none; }
+.download:hover { background: #243d54; }
+.media { width: 100%; margin-inline: auto; overflow: hidden; display: grid; place-items: center; position: relative; aspect-ratio: 4 / 5; max-height: 620px; background: #090d14; touch-action: pan-y; }
+.media.vertical { aspect-ratio: 9 / 16; max-width: 370px; margin: 0 auto; }
+.media.landscape { aspect-ratio: 16 / 9; }
+.media img, .media video { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.counter { position: absolute; top: 12px; right: 12px; background: #0b111de0; padding: 5px 10px; border-radius: 20px; font-size: .8rem; pointer-events: none; }
+.arrow { position: absolute; top: 50%; transform: translateY(-50%); border: 1px solid #6c7789; color: white; background: #0b111de0; border-radius: 50%; width: 36px; height: 36px; cursor: pointer; font-size: 1.4rem; }
+.arrow:disabled { opacity: .25; cursor: default; }
+.prev { left: 10px; } .next { right: 10px; }
+.texts { padding: 16px; display: grid; gap: 14px; }
+.copyField { min-width: 0; }
+.copyHeader { display: flex; justify-content: space-between; align-items: center; font-size: .8rem; color: #a6b1c2; gap: 10px; }
+.copyHeader button { background: transparent; color: #63c1ff; border: 1px solid #374454; border-radius: 7px; padding: 5px 10px; cursor: pointer; }
+.copyField p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; line-height: 1.5; }
+@media (max-width: 600px) { .section { padding: 20px 12px 40px; } .platforms, .grid { padding: 0 8px 8px; } .outer > summary, .platform > summary { padding: 16px 12px; } }
+
+.post[data-platform="Instagram"], .platform[data-platform="Instagram"] { --network-color: #ef91c4; }
+.post[data-platform="Facebook"], .platform[data-platform="Facebook"] { --network-color: #7db4ff; }
+.post[data-platform="TikTok"], .platform[data-platform="TikTok"] { --network-color: #67e4dc; }
+.post[data-platform="LinkedIn"], .platform[data-platform="LinkedIn"] { --network-color: #8dbde7; }
+.post[data-platform="YouTube"], .platform[data-platform="YouTube"] { --network-color: #ff8989; }
+.post { border-top: 2px solid var(--network-color, #55baff); }
+.post[data-platform] .format, .platform[data-platform] > summary::before { color: var(--network-color, #55baff); }
+.post[data-platform="TikTok"] .media, .post[data-format="Story"] .media, .post[data-format="Reel"] .media, .post[data-format="Short"] .media { background: #070a10; border-radius: 12px; }
+.post[data-platform="Facebook"], .post[data-platform="LinkedIn"] { display: flex; flex-direction: column; }
+.post[data-platform="Facebook"] .texts, .post[data-platform="LinkedIn"] .texts { order: 1; }
+.post[data-platform="Facebook"] .media, .post[data-platform="LinkedIn"] .media { order: 2; width: 100%; }

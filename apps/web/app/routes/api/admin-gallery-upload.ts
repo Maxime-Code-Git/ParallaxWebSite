@@ -31,11 +31,12 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
   const url = new URL(request.url);
   const action = url.searchParams.get("action");
+  const scope = params.postId ? `${id}/${params.postId}` : id;
   const uploadId = url.searchParams.get("uploadId");
 
   try {
     if (action === "status" && uploadId) {
-      const status = getUploadStatus(id, uploadId);
+      const status = getUploadStatus(scope, uploadId);
       return Response.json(status, { headers: createAdminHeaders() });
     }
 
@@ -75,12 +76,13 @@ export async function action({ request, params }: ActionFunctionArgs) {
 
   const url = new URL(request.url);
   const actionParam = url.searchParams.get("action");
+  const scope = params.postId ? `${id}/${params.postId}` : id;
 
   try {
     if (request.method === "DELETE" || actionParam === "cancel") {
       const uploadId = url.searchParams.get("uploadId") || request.headers.get("X-Upload-Id");
       if (uploadId) {
-        cancelUpload(id, uploadId);
+        cancelUpload(scope, uploadId);
       }
       return Response.json({ success: true }, { headers: createAdminHeaders() });
     }
@@ -101,7 +103,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
         return Response.json({ error: "Corps de requête vide." }, { status: 400, headers: createAdminHeaders() });
       }
 
-      const res = await saveChunkStream(id, uploadId, chunkIndex, request.body);
+      const res = await saveChunkStream(scope, uploadId, chunkIndex, request.body);
       return Response.json(res, { headers: createAdminHeaders() });
     }
 
@@ -153,7 +155,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
         }
       }
 
-      const res = initUploadSession(id, {
+      const res = initUploadSession(scope, {
         uploadId,
         target,
         fileName,
@@ -170,7 +172,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
         return Response.json({ error: "uploadId manquant." }, { status: 400, headers: createAdminHeaders() });
       }
 
-      const res = await finalizeUpload(id, uploadId);
+      const res = await finalizeUpload(scope, uploadId);
       return Response.json(res, { headers: createAdminHeaders() });
     }
 
