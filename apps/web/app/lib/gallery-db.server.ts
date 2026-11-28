@@ -374,6 +374,33 @@ export function openGalleryDb(dbPath: string): DatabaseSync {
       db.prepare("INSERT INTO gallery_schema (version, name, applied_at) VALUES (6, 'parallax_gallery_v6', ?)").run(Date.now());
     }
 
+    const v7Row = db.prepare("SELECT version FROM gallery_schema WHERE version = 7").get();
+    if (!v7Row) {
+      db.exec(`
+        CREATE TABLE gallery_social_settings (
+          gallery_id TEXT PRIMARY KEY REFERENCES galleries(id) ON DELETE CASCADE,
+          enabled INTEGER NOT NULL DEFAULT 0,
+          descriptions TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE TABLE gallery_social_posts (
+          id TEXT PRIMARY KEY,
+          gallery_id TEXT NOT NULL REFERENCES galleries(id) ON DELETE CASCADE,
+          platform TEXT NOT NULL,
+          format TEXT NOT NULL,
+          title TEXT NOT NULL,
+          caption TEXT NOT NULL DEFAULT '',
+          hashtags TEXT NOT NULL DEFAULT '',
+          account TEXT NOT NULL DEFAULT '',
+          notes TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','published','archived')),
+          sort_order INTEGER NOT NULL,
+          media_order TEXT NOT NULL DEFAULT '[]'
+        );
+        CREATE INDEX gallery_social_posts_gallery ON gallery_social_posts(gallery_id, sort_order);
+      `);
+      db.prepare("INSERT INTO gallery_schema (version, name, applied_at) VALUES (7, 'parallax_gallery_v7', ?)").run(Date.now());
+    }
+
     db.exec("COMMIT;");
   } catch (err) {
     try {

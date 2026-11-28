@@ -11,9 +11,12 @@ import {
   type SecureMediaHandle,
 } from "./media-utils.server";
 import { createAdminHeaders } from "./admin-auth.server";
+import { getSocialGallery } from "./gallery-social.server";
+import type { SocialGallery } from "./gallery-social.shared";
 
 export interface GalleryMetadataExportDto {
   schemaVersion: 1;
+  social?: SocialGallery;
   exportedAt: string;
   gallery: {
     id: string;
@@ -62,7 +65,8 @@ export function createLazySecureEntryStream(
   galleryId: string,
   mediaId: string,
   expectedSize: number,
-  signal: AbortSignal
+  signal: AbortSignal,
+  segments: string[] = [galleryId, mediaId]
 ): Readable {
   let handle: SecureMediaHandle | null = null;
   let fileStream: ReturnType<SecureMediaHandle["createReadStream"]> | null = null;
@@ -93,7 +97,7 @@ export function createLazySecureEntryStream(
 
       if (!handle) {
         try {
-          handle = openSecureMediaFile(baseMedia, [galleryId, mediaId]);
+          handle = openSecureMediaFile(baseMedia, segments);
           if (expectedSize > 0 && handle.size !== expectedSize) {
             cleanup();
             this.destroy(new Error("Taille de fichier discordante"));
@@ -189,8 +193,10 @@ export function generateGalleryMetadataExport(galleryId: string): GalleryMetadat
 
   const mediaRows: GalleryMediaRow[] = getGalleryMediaList(galleryId);
 
+  const social = getSocialGallery(galleryId);
   return {
     schemaVersion: 1,
+    ...(social.enabled || social.posts.length || Object.values(social.descriptions).some(Boolean) ? { social } : {}),
     exportedAt: new Date().toISOString(),
     gallery: {
       id: gallery.id,
@@ -266,7 +272,8 @@ export async function streamGalleryOriginalsZip(
   }
 
   const mediaItems = getGalleryMediaList(galleryId);
-  if (mediaItems.length === 0) {
+  const social = getSocialGallery(galleryId);
+  if (mediaItems.length === 0 && !social.posts.length) {
     return Response.json(
       { error: "Aucun média original disponible pour cette galerie." },
       { status: 404, headers: createAdminHeaders() }
@@ -340,6 +347,18 @@ export async function streamGalleryOriginalsZip(
         signal
       );
       zipfile.addReadStream(entryStream, f.safeName, { compress: false, size: f.size });
+    }
+
+    for (const post of social.posts) {
+      const folder = `Reseaux-sociaux/${post.platform}/${post.id}`;
+      const { assets, ...metadata } = post;
+      zipfile.addBuffer(Buffer.from(JSON.stringify(metadata, null, 2), "utf8"), `${folder}/publication.json`);
+      for (const [index, asset] of assets.entries()) {
+        const filename = asset.filename.replace(/[\r\n\\/:]/g, "_");
+        const segments = [galleryId, ".social", post.id, asset.type === "photo" ? "photos" : "videos", asset.filename];
+        const stream = createLazySecureEntryStream(baseMedia, galleryId, post.id, asset.size, signal, segments);
+        zipfile.addReadStream(stream, `${folder}/${index + 1}-${filename}`, { compress: false, size: asset.size });
+      }
     }
 
     zipfile.end();

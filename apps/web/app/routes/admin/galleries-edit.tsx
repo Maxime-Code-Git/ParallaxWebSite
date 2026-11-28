@@ -59,6 +59,7 @@ import {
   type GalleryVideoPreviewStatus,
 } from "../../lib/gallery-video-preview.server";
 import { GalleryBrowserUpload } from "../../components/admin/GalleryBrowserUpload";
+import { hasPublishedSocialPosts } from "../../lib/gallery-social-storage.server";
 import { ENV } from "../../lib/env.server";
 import { listGalleryPhotoFiles, permanentlyDeleteGalleryPhoto, type GalleryPhotoFile } from "../../lib/gallery-photo-files.server";
 import styles from "./galleries.module.css";
@@ -79,6 +80,7 @@ interface LoaderData {
   videoSourcesError?: string;
   csrfToken: string;
   media: GalleryMediaRow[];
+  hasSocialPosts?: boolean;
   videoPreviews?: Record<string, GalleryVideoPreviewStatus>;
   activeImportJob: {
     id: string;
@@ -159,6 +161,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       videoSourcesError,
       csrfToken,
       media,
+      hasSocialPosts: hasPublishedSocialPosts(gallery.id),
       videoPreviews: Object.fromEntries(media.filter((item) => item.media_type === "video")
         .map((item) => [item.id, getGalleryVideoPreviewStatus(gallery.id, item.id)])),
       activeImportJob: activeJob || null,
@@ -477,6 +480,7 @@ export default function AdminGalleryEditPage() {
     videoSourcesError,
     csrfToken,
     media,
+    hasSocialPosts = false,
     videoPreviews = {},
     activeImportJob,
   } = useLoaderData<LoaderData>();
@@ -793,6 +797,9 @@ export default function AdminGalleryEditPage() {
         </div>
 
         <div className={styles.headerActions}>
+          <Link to={`/admin/galleries/${gallery.id}/social`} className={`${styles.btn} ${styles.btnSecondaryAccent} ${styles.btnSmall}`}>
+            Réseaux sociaux
+          </Link>
           <Link
             to={`/admin/galleries/${gallery.id}/preview`}
             className={`${styles.btn} ${styles.btnSecondary} ${styles.btnSmall}`}
@@ -920,7 +927,7 @@ export default function AdminGalleryEditPage() {
               ? "La galerie est actuellement en ligne. Les clients peuvent y accéder avec leur code."
               : gallery.status === "archived"
               ? "La galerie est archivée. L'accès client est désactivé."
-              : "La galerie est en brouillon. Pour la publier, elle doit contenir au moins un média prêt et une date d'expiration future."}
+              : "La galerie est en brouillon. Pour la publier, elle doit contenir au moins un média prêt ou une publication sociale publiée et une date d'expiration future."}
           </p>
 
           <div className={styles.rowGap12Wrap}>
@@ -932,7 +939,7 @@ export default function AdminGalleryEditPage() {
                 <input type="hidden" name="expiresAt" value={expiresAt} />
                 <button
                   type="submit"
-                  disabled={isSubmitting || media.length === 0}
+                  disabled={isSubmitting || (media.length === 0 && !hasSocialPosts)}
                   className={`${styles.btn} ${styles.btnPrimary}`}
                 >
                   Publier la galerie
@@ -1511,7 +1518,7 @@ export default function AdminGalleryEditPage() {
                             La vidéo, son affiche et son aperçu seront retirés de la galerie.
                             Le fichier source reste dans le dossier d’import et pourra être réimporté.
                           </p>
-                          {media.length === 1 && gallery.status === "published" && (
+                          {media.length === 1 && !hasSocialPosts && gallery.status === "published" && (
                             <p className={styles.photoDeleteConfirmSubtext}>
                               La galerie repassera en brouillon puisqu’elle ne contiendra plus de média.
                             </p>

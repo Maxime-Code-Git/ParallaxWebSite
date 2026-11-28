@@ -4,6 +4,15 @@ import crypto from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform, type TransformCallback } from "node:stream";
 import { ensureGalleryImportFolder } from "./gallery-folder.server";
+import { socialPostFolder } from "./gallery-social-storage.server";
+import { ENV } from "./env.server";
+
+function getUploadFolder(scope: string): { folderPath: string; reservationBase: string } {
+  const [galleryId, postId] = scope.split("/");
+  if (postId) return { folderPath: socialPostFolder(galleryId, postId, true), reservationBase: ENV.GALLERY_MEDIA_PATH };
+  const folder = ensureGalleryImportFolder(galleryId);
+  return { folderPath: folder.folderPath, reservationBase: path.dirname(folder.folderPath) };
+}
 
 export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -303,6 +312,12 @@ export function computeAllActiveDiskReservations(basePath: string, excludeUpload
       if (entry.isDirectory() && entry.name !== ".tmp_uploads") {
         const childTmp = path.join(basePath, entry.name, ".tmp_uploads");
         processTmpUploadsDir(childTmp);
+        const socialDir = path.join(basePath, entry.name, ".social");
+        if (fs.existsSync(socialDir) && fs.lstatSync(socialDir).isDirectory()) {
+          for (const post of fs.readdirSync(socialDir, { withFileTypes: true })) {
+            if (post.isDirectory()) processTmpUploadsDir(path.join(socialDir, post.name, ".tmp_uploads"));
+          }
+        }
       }
     }
   } catch (err) {
@@ -356,7 +371,7 @@ export function countActiveSessionsForTarget(
 }
 
 export function hasOngoingGalleryUploadFinalization(galleryId: string): boolean {
-  return Array.from(ongoingFinalizations.keys()).some((key) => key.startsWith(`${galleryId}:`));
+  return Array.from(ongoingFinalizations.keys()).some((key) => (key.startsWith(`${galleryId}:`) || key.startsWith(`${galleryId}/`)));
 }
 
 export function checkDiskSpace(
@@ -534,7 +549,7 @@ export function initUploadSession(
       throw new UploadValidationError(`Nombre de morceaux incohérent (attendu ${calculatedTotalChunks}, reçu ${params.totalChunks}).`, 400);
     }
 
-    const folder = ensureGalleryImportFolder(galleryId);
+    const folder = getUploadFolder(galleryId);
     cleanupAbandonedUploads(folder.folderPath);
 
     const baseDir = getUploadsBaseDir(folder.folderPath);
@@ -619,7 +634,7 @@ export function initUploadSession(
     }
 
     // Peak disk space check: chunks on disk + assembled file + safety margin
-    const importBase = path.dirname(folder.folderPath);
+    const importBase = folder.reservationBase;
     checkDiskSpace(folder.folderPath, params.fileSize * 2, importBase);
 
     fs.mkdirSync(uploadDir, { recursive: true, mode: 0o700 });
@@ -661,7 +676,7 @@ export async function saveChunkStream(
     throw new UploadValidationError("Identifiant d'upload invalide.", 400);
   }
 
-  const folder = ensureGalleryImportFolder(galleryId);
+  const folder = getUploadFolder(galleryId);
   const uploadDir = path.join(getUploadsBaseDir(folder.folderPath), uploadId);
 
   const metaPath = path.join(uploadDir, "meta.json");
@@ -689,7 +704,7 @@ export async function saveChunkStream(
     ? meta.fileSize - (meta.totalChunks - 1) * meta.chunkSize
     : meta.chunkSize;
 
-  const importBase = path.dirname(folder.folderPath);
+  const importBase = folder.reservationBase;
   checkDiskSpace(folder.folderPath, expectedChunkSize, importBase, uploadId);
 
   const chunkPartPath = path.join(
@@ -792,7 +807,7 @@ export function getUploadStatus(
     throw new UploadValidationError("Identifiant d'upload invalide.", 400);
   }
 
-  const folder = ensureGalleryImportFolder(galleryId);
+  const folder = getUploadFolder(galleryId);
   const uploadDir = path.join(getUploadsBaseDir(folder.folderPath), uploadId);
   const receiptPath = path.join(uploadDir, "finalized.json");
   const metaPath = path.join(uploadDir, "meta.json");
@@ -902,7 +917,7 @@ async function executeFinalizeUpload(
   target: UploadTarget;
   alreadyExists?: boolean;
 }> {
-  const folder = ensureGalleryImportFolder(galleryId);
+  const folder = getUploadFolder(galleryId);
   const uploadDir = path.join(getUploadsBaseDir(folder.folderPath), uploadId);
   const receiptPath = path.join(uploadDir, "finalized.json");
 
@@ -969,7 +984,7 @@ async function executeFinalizeUpload(
 
   // 3. Normal finalization path
   // Disk space check right before finalize for assembled file
-  const importBase = path.dirname(folder.folderPath);
+  const importBase = folder.reservationBase;
   checkDiskSpace(folder.folderPath, meta.fileSize, importBase, uploadId);
 
   // Verify all chunks are present and match their exact expected size
@@ -1170,7 +1185,7 @@ export function cancelUpload(galleryId: string, uploadId: string): void {
     return;
   }
   try {
-    const folder = ensureGalleryImportFolder(galleryId);
+    const folder = getUploadFolder(galleryId);
     const uploadDir = path.join(getUploadsBaseDir(folder.folderPath), uploadId);
     const metaPath = path.join(uploadDir, "meta.json");
     if (fs.existsSync(metaPath)) {
