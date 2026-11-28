@@ -7,7 +7,7 @@ import { getGalleryMediaList } from "./gallery.server";
 import { getGalleryOriginalPath } from "./gallery-preview.server";
 import { openSecureMediaFile } from "./media-utils.server";
 import { verifySecurePathChain } from "./media-image.server";
-import { PREVIEW_FILENAME, getVideoPreviewStatus, hasVideoPreview, isVideoPreviewProcessing, isVideoPreviewProcessingWithin, startVideoPreview } from "./gallery-video-preview.server";
+import { PREVIEW_FILENAME, VIDEO_POSTER_FILENAME, ensureVideoPoster, getVideoPreviewStatus, hasVideoPreview, isVideoPreviewProcessing, isVideoPreviewProcessingWithin, startVideoPreview } from "./gallery-video-preview.server";
 import { socialPostFolder, hasPublishedSocialPosts, unpublishEmptySocialGallery } from "./gallery-social-storage.server";
 import { detectMimeType, sanitizeUploadFileName, hasOngoingGalleryUploadFinalization } from "./gallery-upload.server";
 import { SOCIAL_FORMATS, SOCIAL_PLATFORMS, type SocialGallery, type SocialPost, type SocialAsset, type SocialPlatform } from "./gallery-social.shared";
@@ -53,6 +53,16 @@ export function startSocialVideoPreview(galleryId: string, postId: string, asset
 
 export function openSocialVideoPreview(galleryId: string, postId: string, assetId: string) {
   return openSecureMediaFile(ENV.GALLERY_MEDIA_PATH, socialVideoPreviewSegments(galleryId, postId, assetId));
+}
+
+export function socialVideoPosterSegments(galleryId: string, postId: string, assetId: string): string[] {
+  return [...socialVideoPreviewSegments(galleryId, postId, assetId).slice(0, -1), VIDEO_POSTER_FILENAME];
+}
+
+export async function openSocialVideoPoster(galleryId: string, postId: string, asset: SocialAsset) {
+  const segments = socialVideoPosterSegments(galleryId, postId, asset.id);
+  await ensureVideoPoster(assetSegments(galleryId, postId, asset), segments, asset.mime);
+  return openSecureMediaFile(ENV.GALLERY_MEDIA_PATH, segments);
 }
 
 function listAssets(galleryId: string, row: PostRow): SocialAsset[] {

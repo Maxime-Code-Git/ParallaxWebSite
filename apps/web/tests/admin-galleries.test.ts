@@ -18,7 +18,7 @@ import { loader as clientGalleryLoader } from "../app/routes/public/gallery";
 import { action as socialAction, loader as socialAdminLoader } from "../app/routes/admin/galleries-social";
 import { loader as socialMediaLoader } from "../app/routes/api/gallery-social";
 import { galleryVideoPreviewSegments, getGalleryVideoPreviewStatus, startGalleryVideoPreview } from "../app/lib/gallery-video-preview.server";
-import { saveSocialPost, reuseGalleryMedia, getSocialPost, setSocialPostStatus, socialVideoPreviewSegments, getSocialVideoPreviewStatus, deleteSocialAsset } from "../app/lib/gallery-social.server";
+import { saveSocialPost, reuseGalleryMedia, getSocialPost, setSocialPostStatus, socialVideoPreviewSegments, socialVideoPosterSegments, getSocialVideoPreviewStatus, deleteSocialAsset } from "../app/lib/gallery-social.server";
 import {
   closeGalleryDb,
   getGalleryDb,
@@ -304,6 +304,59 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
       expect(fs.readFileSync(file)).toEqual(original);
       deleteSocialAsset(gallery.id, postId, assetId);
       expect(fs.existsSync(output)).toBe(false);
+      expect(fs.readFileSync(file)).toEqual(original);
+    }, 30_000);
+
+    it.runIf(ffmpegAvailable)("generates and caches the first video frame as a private cover without requiring compression", async () => {
+      const source = path.join(tmpDir, "cover-source.mp4");
+      execFileSync("ffmpeg", [
+        "-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=1080x1920:d=0.3:r=30",
+        "-f", "lavfi", "-i", "color=blue:s=1080x1920:d=0.3:r=30",
+        "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-filter_complex_threads", "1",
+        "-c:v", "libx264", "-threads", "2", "-pix_fmt", "yuv420p", source,
+      ]);
+      const original = fs.readFileSync(source);
+      const { gallery, plainCode, mediaId, file } = createVideoFixture(original);
+      const form = new FormData();
+      form.set("platform", "Instagram"); form.set("format", "Reel"); form.set("title", "Couverture");
+      const postId = saveSocialPost(gallery.id, form);
+      reuseGalleryMedia(gallery.id, postId, [mediaId]);
+      setSocialPostStatus(gallery.id, postId, "published");
+      const assetId = getSocialPost(gallery.id, postId).assets[0].id;
+      const poster = path.join(testMediaPath, ...socialVideoPosterSegments(gallery.id, postId, assetId));
+      const params = { publicId: gallery.public_id, postId, assetId };
+      const url = `http://127.0.0.1:3000/api/gallery/${gallery.public_id}/social/${postId}/${assetId}?variant=poster`;
+      await expect(socialMediaLoader(createRouteArgs(new Request(url), params))).rejects.toMatchObject({ status: 401 });
+      expect(fs.existsSync(poster)).toBe(false);
+      const session = await getGallerySessionStorage().getSession();
+      const token = createGalleryCsrfToken();
+      session.set("csrfToken", token);
+      const auth = await authenticateGalleryCode(new Request("http://127.0.0.1:3000/fr/espace-client", {
+        headers: { Origin: "http://127.0.0.1:3000", "x-forwarded-for": "127.0.0.1" },
+      }), plainCode, token, session);
+      if (!auth.success) throw new Error("Fixture client login failed");
+      const request = () => socialMediaLoader(createRouteArgs(new Request(url, { headers: { Cookie: auth.sessionCookie } }), params));
+      const responses = await Promise.all([request(), request()]);
+      const images = await Promise.all(responses.map(async response => {
+        expect(response.status).toBe(200);
+        expect(response.headers.get("Content-Type")).toBe("image/jpeg");
+        expect(response.headers.get("Cache-Control")).toContain("no-store");
+        return Buffer.from(await response.arrayBuffer());
+      }));
+      expect(images[0]).toEqual(images[1]);
+      const metadata = await sharp(images[0]).metadata();
+      expect([metadata.width, metadata.height]).toEqual([540, 960]);
+      const { channels } = await sharp(images[0]).stats();
+      expect(channels[0].mean).toBeGreaterThan(200);
+      expect(channels[2].mean).toBeLessThan(30);
+      expect(getSocialVideoPreviewStatus(gallery.id, postId, assetId).state).toBe("missing");
+      const modified = fs.statSync(poster).mtimeMs;
+      await (await request()).arrayBuffer();
+      expect(fs.statSync(poster).mtimeMs).toBe(modified);
+      setSocialPostStatus(gallery.id, postId, "archived");
+      expect((await request()).status).toBe(404);
+      deleteSocialAsset(gallery.id, postId, assetId);
+      expect(fs.existsSync(poster)).toBe(false);
       expect(fs.readFileSync(file)).toEqual(original);
     }, 30_000);
   });

@@ -186,7 +186,7 @@ function MediaOrder({ post, apiBase, csrfToken, videoPreviews, generatingPreview
           onDragEnd={() => { dragged.current = null; setDropTarget(null); }}>⠿</span>
         {asset.type === "photo"
           ? <img className={socialStyles.assetThumb} src={`${apiBase}/${post.id}/${asset.id}`} alt="" loading="lazy" draggable={false} />
-          : <video className={socialStyles.assetThumb} src={`${apiBase}/${post.id}/${asset.id}${asset.hasVideoPreview ? "?variant=preview" : ""}`} muted playsInline preload="metadata" />}
+          : <img className={socialStyles.assetThumb} src={`${apiBase}/${post.id}/${asset.id}?variant=poster`} alt="" loading="lazy" draggable={false} />}
         <span className={socialStyles.assetName}>{asset.filename}<small>{asset.type === "photo" ? "Photo" : "Vidéo"}</small></span>
         <label className={socialStyles.position}>Position
           <select disabled={saving} aria-label={`Position de ${asset.filename}`} value={index + 1} onChange={event => move(asset.id, Number(event.target.value) - 1)}>

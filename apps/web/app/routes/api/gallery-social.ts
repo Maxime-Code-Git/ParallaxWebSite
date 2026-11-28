@@ -3,7 +3,7 @@ import type { LoaderFunctionArgs } from "react-router";
 import yazl from "yazl";
 import { requireGalleryAccess, GALLERY_PRIVATE_HEADERS } from "../../lib/gallery-auth.server";
 import { requireValidAdminSession, createAdminHeaders } from "../../lib/admin-auth.server";
-import { getPublishedSocialPost, getSocialPost, openSocialAsset, openSocialVideoPreview } from "../../lib/gallery-social.server";
+import { getPublishedSocialPost, getSocialPost, openSocialAsset, openSocialVideoPreview, openSocialVideoPoster } from "../../lib/gallery-social.server";
 import { buildContentDisposition, parseRangeHeader } from "../../lib/media-utils.server";
 import type { SocialPost } from "../../lib/gallery-social.shared";
 
@@ -87,13 +87,18 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const asset = post.assets.find(item => item.id === params.assetId);
   if (!asset) return new Response(null, { status: 404, headers });
   try {
-    const usePreview = asset.type === "video" && new URL(request.url).searchParams.get("variant") === "preview";
-    const handle = usePreview ? openSocialVideoPreview(galleryId, post.id, asset.id) : openSocialAsset(galleryId, post.id, asset);
+    const variant = new URL(request.url).searchParams.get("variant");
+    const usePreview = asset.type === "video" && variant === "preview";
+    const usePoster = variant === "poster";
+    if (usePoster && asset.type !== "video") return new Response(null, { status: 404, headers });
+    const handle = usePoster ? await openSocialVideoPoster(galleryId, post.id, asset)
+      : usePreview ? openSocialVideoPreview(galleryId, post.id, asset.id)
+      : openSocialAsset(galleryId, post.id, asset);
     const rangeHeader = request.headers.get("Range");
     const range = parseRangeHeader(rangeHeader, handle.size);
     const responseHeaders = new Headers(headers);
-    responseHeaders.set("Content-Type", usePreview ? "video/mp4" : asset.mime);
-    responseHeaders.set("Content-Disposition", buildContentDisposition("inline", asset.filename));
+    responseHeaders.set("Content-Type", usePoster ? "image/jpeg" : usePreview ? "video/mp4" : asset.mime);
+    responseHeaders.set("Content-Disposition", buildContentDisposition("inline", usePoster ? "couverture.jpg" : asset.filename));
     responseHeaders.set("Accept-Ranges", "bytes");
     if (rangeHeader && !range) {
       handle.close();
