@@ -16,6 +16,12 @@ export interface SocialAsset {
   type: "photo" | "video";
   size: number;
   hasVideoPreview?: boolean;
+  customCover?: { size: number; revision: string };
+}
+
+export function socialPosterUrl(base: string, postId: string, asset: SocialAsset): string {
+  const revision = asset.customCover ? `&cover=${encodeURIComponent(asset.customCover.revision)}` : "";
+  return `${base}/${postId}/${asset.id}?variant=poster${revision}`;
 }
 
 export interface SocialPost {

@@ -11,7 +11,7 @@ import {
   type SecureMediaHandle,
 } from "./media-utils.server";
 import { createAdminHeaders } from "./admin-auth.server";
-import { getSocialGallery } from "./gallery-social.server";
+import { getSocialGallery, socialCoverEntries, socialVideoCoverSegments } from "./gallery-social.server";
 import type { SocialGallery } from "./gallery-social.shared";
 
 export interface GalleryMetadataExportDto {
@@ -358,6 +358,11 @@ export async function streamGalleryOriginalsZip(
         const segments = [galleryId, ".social", post.id, asset.type === "photo" ? "photos" : "videos", asset.filename];
         const stream = createLazySecureEntryStream(baseMedia, galleryId, post.id, asset.size, signal, segments);
         zipfile.addReadStream(stream, `${folder}/${index + 1}-${filename}`, { compress: false, size: asset.size });
+      }
+      for (const cover of socialCoverEntries(post)) {
+        const segments = socialVideoCoverSegments(gallery.id, post.id, cover.assetId);
+        const stream = createLazySecureEntryStream(baseMedia, gallery.id, post.id, cover.size, signal, segments);
+        zipfile.addReadStream(stream, `${folder}/${cover.filename}`, { compress: false, size: cover.size });
       }
     }
 

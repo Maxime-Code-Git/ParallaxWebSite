@@ -7,7 +7,7 @@ import { getGalleryMediaList } from "./gallery.server";
 import { getGalleryOriginalPath } from "./gallery-preview.server";
 import { openSecureMediaFile } from "./media-utils.server";
 import { verifySecurePathChain } from "./media-image.server";
-import { PREVIEW_FILENAME, VIDEO_POSTER_FILENAME, ensureVideoPoster, getVideoPreviewStatus, hasVideoPreview, isVideoPreviewProcessing, isVideoPreviewProcessingWithin, startVideoPreview } from "./gallery-video-preview.server";
+import { PREVIEW_FILENAME, VIDEO_POSTER_FILENAME, ensurePreviewDirectory, ensureVideoPoster, getVideoPreviewStatus, hasVideoPreview, isVideoPreviewProcessing, isVideoPreviewProcessingWithin, startVideoPreview } from "./gallery-video-preview.server";
 import { socialPostFolder, hasPublishedSocialPosts, unpublishEmptySocialGallery } from "./gallery-social-storage.server";
 import { detectMimeType, sanitizeUploadFileName, hasOngoingGalleryUploadFinalization } from "./gallery-upload.server";
 import { SOCIAL_FORMATS, SOCIAL_PLATFORMS, type SocialGallery, type SocialPost, type SocialAsset, type SocialPlatform } from "./gallery-social.shared";
@@ -59,7 +59,55 @@ export function socialVideoPosterSegments(galleryId: string, postId: string, ass
   return [...socialVideoPreviewSegments(galleryId, postId, assetId).slice(0, -1), VIDEO_POSTER_FILENAME];
 }
 
+export function socialVideoCoverSegments(galleryId: string, postId: string, assetId: string): string[] {
+  return [...socialVideoPreviewSegments(galleryId, postId, assetId).slice(0, -1), "cover.jpg"];
+}
+
+export function openSocialVideoCover(galleryId: string, postId: string, assetId: string) {
+  return openSecureMediaFile(ENV.GALLERY_MEDIA_PATH, socialVideoCoverSegments(galleryId, postId, assetId));
+}
+
+function getCustomCover(galleryId: string, postId: string, assetId: string): SocialAsset["customCover"] {
+  try {
+    const handle = openSocialVideoCover(galleryId, postId, assetId);
+    try {
+      const stat = fs.fstatSync(handle.fd);
+      return { size: stat.size, revision: `${stat.ino}-${stat.mtimeMs}` };
+    } finally {
+      handle.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+export function storeSocialVideoCover(galleryId: string, postId: string, assetId: string, stagedFile: string) {
+  const segments = socialVideoCoverSegments(galleryId, postId, assetId);
+  const directory = ensurePreviewDirectory(ENV.GALLERY_MEDIA_PATH, segments.slice(0, -1));
+  fs.chmodSync(stagedFile, 0o600);
+  fs.renameSync(stagedFile, path.join(directory, "cover.jpg"));
+}
+
+export function removeSocialVideoCover(galleryId: string, postId: string, assetId: string) {
+  const asset = getSocialPost(galleryId, postId).assets.find(item => item.id === assetId && item.type === "video");
+  if (!asset) throw new Error("Vidéo introuvable.");
+  if (!asset.customCover) return;
+  const handle = openSocialVideoCover(galleryId, postId, assetId);
+  handle.close();
+  fs.unlinkSync(handle.fullPath);
+}
+
+export function socialCoverEntries(post: SocialPost) {
+  const covers = post.assets.flatMap((asset, index) => asset.customCover
+    ? [{ assetId: asset.id, size: asset.customCover.size, position: index + 1 }]
+    : []);
+  return covers.map(cover => ({ ...cover, filename: covers.length === 1 ? "cover.jpg" : `cover-${String(cover.position).padStart(2, "0")}.jpg` }));
+}
+
 export async function openSocialVideoPoster(galleryId: string, postId: string, asset: SocialAsset) {
+  if (asset.customCover) {
+    try { return openSocialVideoCover(galleryId, postId, asset.id); } catch { /* Cover removed during request. */ }
+  }
   const segments = socialVideoPosterSegments(galleryId, postId, asset.id);
   await ensureVideoPoster(assetSegments(galleryId, postId, asset), segments, asset.mime);
   return openSecureMediaFile(ENV.GALLERY_MEDIA_PATH, segments);
@@ -83,7 +131,7 @@ function listAssets(galleryId: string, row: PostRow): SocialAsset[] {
         const mime = detectMimeType(header.subarray(0, read));
         if (mime?.startsWith(type === "photo" ? "image/" : "video/")) {
           assets.push({ id, filename: entry.name, type, mime, size: handle.size,
-            ...(type === "video" ? { hasVideoPreview: hasVideoPreview(socialVideoPreviewSegments(galleryId, row.id, id)) } : {}),
+            ...(type === "video" ? { hasVideoPreview: hasVideoPreview(socialVideoPreviewSegments(galleryId, row.id, id)), customCover: getCustomCover(galleryId, row.id, id) } : {}),
           });
         }
       } finally {

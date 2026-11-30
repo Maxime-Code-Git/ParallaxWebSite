@@ -3,8 +3,8 @@ import type { LoaderFunctionArgs } from "react-router";
 import yazl from "yazl";
 import { requireGalleryAccess, GALLERY_PRIVATE_HEADERS } from "../../lib/gallery-auth.server";
 import { requireValidAdminSession, createAdminHeaders } from "../../lib/admin-auth.server";
-import { getPublishedSocialPost, getSocialPost, openSocialAsset, openSocialVideoPreview, openSocialVideoPoster } from "../../lib/gallery-social.server";
-import { buildContentDisposition, parseRangeHeader } from "../../lib/media-utils.server";
+import { getPublishedSocialPost, getSocialPost, openSocialAsset, openSocialVideoPreview, openSocialVideoPoster, openSocialVideoCover, socialCoverEntries } from "../../lib/gallery-social.server";
+import { buildContentDisposition, parseRangeHeader, type SecureMediaHandle } from "../../lib/media-utils.server";
 import type { SocialPost } from "../../lib/gallery-social.shared";
 
 let activeDownloads = 0;
@@ -37,13 +37,12 @@ function downloadPost(request: Request, galleryId: string, post: SocialPost, hea
   output.once("error", release);
   zip.on("error", error => output.destroy(error));
   request.signal.addEventListener("abort", abort, { once: true });
-  for (const [index, asset] of post.assets.entries()) {
-    const filename = asset.filename.replace(/[\r\n\\/:]/g, "_");
-    zip.addReadStreamLazy(`${String(index + 1).padStart(2, "0")}-${filename}`, { compress: false, size: asset.size }, callback => {
+  const addEntry = (filename: string, size: number, open: () => SecureMediaHandle) => {
+    zip.addReadStreamLazy(filename, { compress: false, size }, callback => {
       try {
         if (released || request.signal.aborted) throw new Error("Téléchargement annulé.");
-        const handle = openSocialAsset(galleryId, post.id, asset);
-        if (handle.size !== asset.size) {
+        const handle = open();
+        if (handle.size !== size) {
           handle.close();
           throw new Error("Le fichier a changé.");
         }
@@ -55,6 +54,13 @@ function downloadPost(request: Request, galleryId: string, post: SocialPost, hea
         callback(error, null as unknown as NodeJS.ReadableStream);
       }
     });
+  };
+  for (const [index, asset] of post.assets.entries()) {
+    const filename = asset.filename.replace(/[\r\n\\/:]/g, "_");
+    addEntry(`${String(index + 1).padStart(2, "0")}-${filename}`, asset.size, () => openSocialAsset(galleryId, post.id, asset));
+  }
+  for (const cover of socialCoverEntries(post)) {
+    addEntry(cover.filename, cover.size, () => openSocialVideoCover(galleryId, post.id, cover.assetId));
   }
   zip.addBuffer(Buffer.from(postText(post), "utf8"), "publication.txt");
   zip.end();
@@ -98,7 +104,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     const range = parseRangeHeader(rangeHeader, handle.size);
     const responseHeaders = new Headers(headers);
     responseHeaders.set("Content-Type", usePoster ? "image/jpeg" : usePreview ? "video/mp4" : asset.mime);
-    responseHeaders.set("Content-Disposition", buildContentDisposition("inline", usePoster ? "couverture.jpg" : asset.filename));
+    responseHeaders.set("Content-Disposition", buildContentDisposition("inline", usePoster ? "cover.jpg" : asset.filename));
     responseHeaders.set("Accept-Ranges", "bytes");
     if (rangeHeader && !range) {
       handle.close();

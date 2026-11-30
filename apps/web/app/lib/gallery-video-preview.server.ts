@@ -141,7 +141,7 @@ interface VideoPreviewTarget {
   stillExists: () => boolean;
 }
 
-function ensurePreviewDirectory(base: string, directorySegments: string[]): string {
+export function ensurePreviewDirectory(base: string, directorySegments: string[]): string {
   for (let depth = 2; depth <= directorySegments.length; depth++) {
     const parts = directorySegments.slice(0, depth);
     try {
