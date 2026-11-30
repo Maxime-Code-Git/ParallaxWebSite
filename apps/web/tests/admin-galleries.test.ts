@@ -361,7 +361,7 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
       expect(fs.readFileSync(file)).toEqual(original);
     }, 30_000);
 
-    it("uploads, replaces and removes a custom video cover, includes cover.jpg in the ZIP and leaves the original intact", async () => {
+    it("uploads, selects from the gallery, replaces and removes a video cover, includes cover.jpg in the ZIP and preserves originals", async () => {
       const original = Buffer.from("00000018667479706d70343200000000", "hex");
       const { gallery, plainCode, mediaId, file } = createVideoFixture(original);
       const form = new FormData();
@@ -387,6 +387,30 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
       const blue = await sharp({ create: { width: 1080, height: 1920, channels: 3, background: "blue" } }).png().toBuffer();
       expect((await upload(csrfToken, blue)).status).toBe(200);
       expect(getSocialPost(gallery.id, postId).assets[0].customCover?.revision).not.toBe(first?.revision);
+
+      const photoId = crypto.randomUUID();
+      const photo = await sharp({ create: { width: 1080, height: 1920, channels: 3, background: "#00ff00" } }).jpeg().toBuffer();
+      const photoPath = path.join(testMediaPath, gallery.id, photoId);
+      fs.writeFileSync(photoPath, photo);
+      const now = Date.now();
+      const insertPhoto = getGalleryDb().prepare(`INSERT INTO gallery_media (
+        id, gallery_id, media_type, sort_order, original_filename,
+        mime_type, file_size, content_hash, is_ready, created_at, updated_at
+      ) VALUES (?, ?, 'photo', 1, 'couverture.jpg', 'image/jpeg', ?, ?, 1, ?, ?)`);
+      insertPhoto.run(photoId, gallery.id, photo.length, photoId, now, now);
+      const other = createGallery({ title: "Autre galerie", clientName: "Client", projectDate: "2026-11-03" }).gallery;
+      const foreignId = crypto.randomUUID();
+      insertPhoto.run(foreignId, other.id, photo.length, foreignId, now, now);
+      const choose = (id: string, token = csrfToken) => socialCoverAction(createRouteArgs(new Request(url, {
+        method: "POST", headers: { Cookie: adminCookie, Origin: "http://127.0.0.1:3000" },
+        body: new URLSearchParams({ csrfToken: token, mediaId: id }),
+      }), params));
+      expect((await choose(photoId, "invalid")).status).toBe(403);
+      expect((await choose(mediaId)).status).toBe(404);
+      expect((await choose(foreignId)).status).toBe(404);
+      expect((await choose(photoId)).status).toBe(200);
+      expect(fs.readFileSync(photoPath)).toEqual(photo);
+      expect(getSocialPost(gallery.id, postId).assets).toHaveLength(1);
       const session = await getGallerySessionStorage().getSession();
       const token = createGalleryCsrfToken();
       session.set("csrfToken", token);
@@ -403,7 +427,7 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
       expect(image.status).toBe(200);
       const coverBytes = Buffer.from(await image.arrayBuffer());
       const { channels } = await sharp(coverBytes).stats();
-      expect(channels[2].mean).toBeGreaterThan(200);
+      expect(channels[1].mean).toBeGreaterThan(200);
       const zipResponse = await socialMediaLoader(createRouteArgs(new Request(base, { headers }), { publicId: gallery.public_id, postId }));
       const zip = Buffer.from(await zipResponse.arrayBuffer());
       expect(zip.includes(Buffer.from("cover.jpg"))).toBe(true);

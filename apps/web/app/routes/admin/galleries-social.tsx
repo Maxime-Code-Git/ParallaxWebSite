@@ -147,9 +147,16 @@ function MediaPicker({ galleryId, media, postId, csrfToken }: { galleryId: strin
   </Form>;
 }
 
-function VideoCoverEditor({ postId, asset, apiBase, csrfToken }: { postId: string; asset: SocialAsset; apiBase: string; csrfToken: string }) {
+function VideoCoverEditor({ galleryId, photos, postId, asset, apiBase, csrfToken }: {
+  galleryId: string; photos: LoaderData["media"]; postId: string; asset: SocialAsset; apiBase: string; csrfToken: string;
+}) {
   const fetcher = useFetcher<{ success?: boolean; error?: string }>();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [selectedPhoto, setSelectedPhoto] = useState("");
   const uploading = fetcher.state !== "idle";
+  const action = `${apiBase}/${postId}/${asset.id}/cover`;
+  const visiblePhotos = pickerOpen ? photos.filter(photo => photo.filename.toLowerCase().includes(query.trim().toLowerCase())) : [];
   return <div className={socialStyles.videoPreviewControls}>
     <small className={styles.codeMeta}>{asset.customCover ? "Couverture personnalisée · incluse dans le ZIP." : "Couverture automatique : première image de la vidéo."}</small>
     <label className={`${styles.btn} ${styles.btnSecondary} ${styles.btnSmall} ${styles.cursorPointer}`}>
@@ -162,10 +169,32 @@ function VideoCoverEditor({ postId, asset, apiBase, csrfToken }: { postId: strin
           const form = new FormData();
           form.append("csrfToken", csrfToken);
           form.append("file", file);
-          fetcher.submit(form, { method: "post", action: `${apiBase}/${postId}/${asset.id}/cover`, encType: "multipart/form-data" });
+          fetcher.submit(form, { method: "post", action, encType: "multipart/form-data" });
           event.target.value = "";
         }} />
     </label>
+    <button type="button" className={`${styles.btn} ${styles.btnSecondary} ${styles.btnSmall}`} disabled={uploading || !photos.length}
+      aria-expanded={pickerOpen} onClick={() => {
+        setPickerOpen(open => !open);
+        setSelectedPhoto("");
+        setQuery("");
+      }}>Choisir dans la galerie</button>
+    {pickerOpen && <div className={`${socialStyles.form} ${socialStyles.coverPicker}`}>
+      <label>Rechercher une photo<input value={query} onChange={event => { setQuery(event.target.value); setSelectedPhoto(""); }} placeholder="Nom du fichier" /></label>
+      <div className={socialStyles.coverGrid} aria-label="Photos de la galerie">
+        {visiblePhotos.map(photo => <button key={photo.id} type="button" className={socialStyles.coverChoice}
+          aria-pressed={selectedPhoto === photo.id} disabled={uploading} onClick={() => setSelectedPhoto(photo.id)}>
+          <img src={`/api/admin/galleries/${galleryId}/media/${photo.id}?width=480&format=webp`} alt="" loading="lazy" />
+          <span>{photo.filename}</span>
+        </button>)}
+        {!visiblePhotos.length && <p>Aucune photo trouvée.</p>}
+      </div>
+      <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.btnSmall}`}
+        disabled={uploading || !photos.some(photo => photo.id === selectedPhoto)} onClick={() => {
+          fetcher.submit({ csrfToken, mediaId: selectedPhoto }, { method: "post", action });
+          setPickerOpen(false);
+        }}>Utiliser cette photo comme couverture</button>
+    </div>}
     {asset.customCover && <Form method="post">
       <input type="hidden" name="csrfToken" value={csrfToken} />
       <input type="hidden" name="intent" value="removeCover" />
@@ -177,13 +206,14 @@ function VideoCoverEditor({ postId, asset, apiBase, csrfToken }: { postId: strin
   </div>;
 }
 
-function MediaOrder({ post, apiBase, csrfToken, videoPreviews, generatingPreview, submitting }: {
-  post: SocialPost; apiBase: string; csrfToken: string; videoPreviews: Record<string, GalleryVideoPreviewStatus>; generatingPreview: boolean; submitting: boolean;
+function MediaOrder({ galleryId, media, post, apiBase, csrfToken, videoPreviews, generatingPreview, submitting }: {
+  galleryId: string; media: LoaderData["media"]; post: SocialPost; apiBase: string; csrfToken: string; videoPreviews: Record<string, GalleryVideoPreviewStatus>; generatingPreview: boolean; submitting: boolean;
 }) {
   const fetcher = useFetcher<{ success?: boolean; error?: string }>();
   const dragged = useRef<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const saving = fetcher.state !== "idle";
+  const photos = media.filter(item => item.type === "photo");
   const move = (id: string, position: number) => {
     const ids = post.assets.map(asset => asset.id);
     const from = ids.indexOf(id);
@@ -252,7 +282,7 @@ function MediaOrder({ post, apiBase, csrfToken, videoPreviews, generatingPreview
             </button>
           </Form>}
         </div>}
-        {asset.type === "video" && <VideoCoverEditor postId={post.id} asset={asset} apiBase={apiBase} csrfToken={csrfToken} />}
+        {asset.type === "video" && <VideoCoverEditor galleryId={galleryId} photos={photos} postId={post.id} asset={asset} apiBase={apiBase} csrfToken={csrfToken} />}
       </div>;
       })}
     </div>
@@ -349,7 +379,7 @@ export default function GallerySocialAdmin() {
           {selected && <>
             <section className={styles.sectionCard}>
               <h2>Médias de la publication</h2>
-              <MediaOrder post={selected} apiBase={apiBase} csrfToken={csrfToken} videoPreviews={videoPreviews} generatingPreview={generatingPreview} submitting={navigation.state !== "idle"} />
+              <MediaOrder galleryId={galleryId} media={media} post={selected} apiBase={apiBase} csrfToken={csrfToken} videoPreviews={videoPreviews} generatingPreview={generatingPreview} submitting={navigation.state !== "idle"} />
               <h3>Importer des fichiers dédiés</h3>
               <GalleryBrowserUpload galleryId={galleryId} directPublication galleryFolderName={selected.id} csrfToken={csrfToken} uploadEndpoint={`${apiBase}/${selected.id}/upload`} onUploadBatchComplete={() => revalidator.revalidate()} />
               <h3>Réutiliser des photos ou vidéos de la galerie</h3>
