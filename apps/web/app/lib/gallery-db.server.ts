@@ -401,6 +401,27 @@ export function openGalleryDb(dbPath: string): DatabaseSync {
       db.prepare("INSERT INTO gallery_schema (version, name, applied_at) VALUES (7, 'parallax_gallery_v7', ?)").run(Date.now());
     }
 
+    if (!db.prepare("SELECT version FROM gallery_schema WHERE version = 8").get()) {
+      db.exec(`
+        CREATE TABLE gallery_activity (
+          id INTEGER PRIMARY KEY,
+          gallery_id TEXT NOT NULL REFERENCES galleries(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL CHECK(kind IN ('visit','photo','video','original','photos','videos','all','social')),
+          label TEXT,
+          item_count INTEGER,
+          occurred_at INTEGER,
+          finished_at INTEGER,
+          bytes INTEGER,
+          status TEXT NOT NULL CHECK(status IN ('viewed','started','completed','interrupted','historical')),
+          country TEXT,
+          city TEXT,
+          legacy_key TEXT UNIQUE
+        );
+        CREATE INDEX gallery_activity_gallery ON gallery_activity(gallery_id, occurred_at DESC, id DESC);
+      `);
+      db.prepare("INSERT INTO gallery_schema (version, name, applied_at) VALUES (8, 'parallax_gallery_v8', ?)").run(Date.now());
+    }
+
     db.exec("COMMIT;");
   } catch (err) {
     try {

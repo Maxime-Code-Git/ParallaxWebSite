@@ -8,6 +8,7 @@ import {
   createAdminHeaders,
 } from "../../lib/admin-auth.server";
 import { getGalleries } from "../../lib/gallery.server";
+import { getGalleryActivitySummaries, type GalleryActivitySummary } from "../../lib/gallery-activity.server";
 import styles from "./galleries.module.css";
 
 export function meta() {
@@ -19,16 +20,17 @@ export function meta() {
 
 interface LoaderData {
   galleries: ReturnType<typeof getGalleries>;
+  activity: Record<string, GalleryActivitySummary>;
 }
 
 export async function loader({ request }: LoaderFunctionArgs) {
   await requireValidAdminSession(request);
   const galleries = getGalleries();
-  return Response.json({ galleries }, { headers: createAdminHeaders() });
+  return Response.json({ galleries, activity: getGalleryActivitySummaries() }, { headers: createAdminHeaders() });
 }
 
 export default function AdminGalleriesListPage() {
-  const { galleries } = useLoaderData<LoaderData>();
+  const { galleries, activity } = useLoaderData<LoaderData>();
   const now = Date.now();
 
   return (
@@ -89,6 +91,8 @@ export default function AdminGalleriesListPage() {
                       <span>📷 {g.photoCount} photo{g.photoCount > 1 ? "s" : ""}</span>
                       <span>🎬 {g.videoCount} vidéo{g.videoCount > 1 ? "s" : ""}</span>
                       <span>🔑 Code v{g.codeVersion}</span>
+                      <span>{activity[g.id]?.visits ?? 0} consultations</span>
+                      <span>{activity[g.id]?.downloads ?? 0} demandes de téléchargement</span>
                     </div>
 
                     {g.expires_at && (
@@ -99,6 +103,9 @@ export default function AdminGalleriesListPage() {
                   </div>
 
                   <div className={styles.cardActions}>
+                    <Link to={`/admin/galleries/${g.id}/statistics`} className={`${styles.btn} ${styles.btnSecondary} ${styles.btnSmall}`}>
+                      Statistiques
+                    </Link>
                     <Link
                       to={`/admin/galleries/${g.id}`}
                       className={`${styles.btn} ${styles.btnSecondary} ${styles.btnSmall}`}

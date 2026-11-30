@@ -505,6 +505,16 @@
   border-top: 0.5px solid #1B2230;
 }
 
+.activityNotice {
+  color: #8A92A6;
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 0 auto 16px;
+  max-width: 640px;
+}
+
+.activityNotice a { color: inherit; text-decoration: underline; }
+
 .btnLogout {
   background: none;
   border: 0.5px solid #39414F;

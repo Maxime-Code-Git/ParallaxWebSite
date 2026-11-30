@@ -60,6 +60,7 @@ export default [
   route("admin/galleries/new", "routes/admin/galleries-new.tsx"),
   route("admin/galleries/:id", "routes/admin/galleries-edit.tsx"),
   route("admin/galleries/:id/social", "routes/admin/galleries-social.tsx"),
+  route("admin/galleries/:id/statistics", "routes/admin/galleries-statistics.tsx"),
   route("admin/galleries/:id/preview", "routes/admin/galleries-preview.tsx"),
   route("admin/data-retention", "routes/admin/data-retention.tsx"),
   route("admin/data-retention/settings", "routes/admin/data-retention-settings.tsx"),

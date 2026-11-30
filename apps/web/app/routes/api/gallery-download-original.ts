@@ -6,6 +6,7 @@ import {
 } from "../../lib/gallery-auth.server";
 import { buildContentDisposition, openSecureMediaFile } from "../../lib/media-utils.server";
 import { ENV } from "../../lib/env.server";
+import { trackGalleryDownload } from "../../lib/gallery-activity.server";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -55,7 +56,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
   const webStream = Readable.toWeb(stream) as ReadableStream;
 
-  return new Response(webStream, {
+  return new Response(trackGalleryDownload(request, webStream, { galleryId: gallery.id, kind: media.media_type, label: media.original_filename, itemCount: 1 }, handle.size), {
     status: 200,
     headers: {
       ...GALLERY_PRIVATE_HEADERS,

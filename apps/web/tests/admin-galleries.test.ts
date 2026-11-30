@@ -14,6 +14,8 @@ import { loader as previewLoader } from "../app/routes/admin/galleries-preview";
 import { action as posterAction } from "../app/routes/api/admin-gallery-media-poster";
 import { loader as clientMediaLoader } from "../app/routes/api/gallery-media";
 import { loader as originalLoader } from "../app/routes/api/gallery-download-original";
+import { loader as zipLoader } from "../app/routes/api/gallery-download";
+import { loader as activityLoader } from "../app/routes/admin/galleries-statistics";
 import { loader as clientGalleryLoader } from "../app/routes/public/gallery";
 import { action as socialAction, loader as socialAdminLoader } from "../app/routes/admin/galleries-social";
 import { action as socialCoverAction } from "../app/routes/api/admin-social-cover";
@@ -38,6 +40,7 @@ import {
 } from "../app/lib/gallery-auth.server";
 import { getSession, commitSession } from "../app/lib/session.server";
 import { computeCredentialVersion } from "../app/lib/auth.server";
+import { getGalleryActivity, getGalleryActivitySummaries } from "../app/lib/gallery-activity.server";
 
 function createRouteArgs(request: Request, params: Record<string, string> = {}) {
   const url = new URL(request.url);
@@ -128,6 +131,70 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
   }
 
   describe("Gallery video playback and posters", () => {
+    it("tracks customer activity, completed and cancelled transfers, and ignores previews and HEAD requests", async () => {
+      const original = Buffer.from("00000018667479706d70343200000000", "hex");
+      const { gallery, plainCode, mediaId } = createVideoFixture(original);
+      const form = new FormData();
+      form.set("platform", "Instagram"); form.set("format", "Reel"); form.set("title", "Film");
+      const postId = saveSocialPost(gallery.id, form);
+      reuseGalleryMedia(gallery.id, postId, [mediaId]);
+      setSocialPostStatus(gallery.id, postId, "published");
+      const session = await getGallerySessionStorage().getSession();
+      const token = createGalleryCsrfToken();
+      session.set("csrfToken", token);
+      const auth = await authenticateGalleryCode(new Request("http://127.0.0.1:3000/fr/espace-client", {
+        headers: { Origin: "http://127.0.0.1:3000", "x-forwarded-for": "127.0.0.1" },
+      }), plainCode, token, session);
+      if (!auth.success) throw new Error("Fixture client login failed");
+      const headers = { Cookie: auth.sessionCookie, "CF-IPCountry": "BE", "CF-IPCity": "Ath" };
+      const params = { publicId: gallery.public_id, mediaId, postId };
+      const base = `http://127.0.0.1:3000/api/gallery/${gallery.public_id}`;
+      const request = (url: string, method = "GET") => new Request(url, { headers, method });
+      await clientGalleryLoader(createRouteArgs(request(`http://127.0.0.1:3000/fr/galerie/${gallery.public_id}`), params));
+      const preview = await clientMediaLoader(createRouteArgs(request(`${base}/media/${mediaId}`), params));
+      await preview.arrayBuffer();
+      const originalUrl = `${base}/download/original/${mediaId}`;
+      await originalLoader(createRouteArgs(request(originalUrl, "HEAD"), params));
+      const downloaded = await originalLoader(createRouteArgs(request(originalUrl), params));
+      expect(Buffer.from(await downloaded.arrayBuffer())).toEqual(original);
+      const cancelled = await originalLoader(createRouteArgs(request(originalUrl), params));
+      await cancelled.body!.cancel();
+      const zip = await zipLoader(createRouteArgs(request(`${base}/download?type=all`), params));
+      expect(Buffer.from(await zip.arrayBuffer()).includes(original)).toBe(true);
+      const social = await socialMediaLoader(createRouteArgs(request(`${base}/social/${postId}`), params));
+      expect(Buffer.from(await social.arrayBuffer()).includes(original)).toBe(true);
+      const adminZip = await socialMediaLoader(createRouteArgs(new Request(`http://127.0.0.1:3000/api/admin/galleries/${gallery.id}/social/${postId}`, { headers: { Cookie: adminCookie } }), { id: gallery.id, postId }));
+      await adminZip.arrayBuffer();
+      const summary = getGalleryActivitySummaries()[gallery.id];
+      expect(summary).toMatchObject({ visits: 1, downloads: 4, completed: 3, interrupted: 1, historical: 0 });
+      const events = getGalleryActivity(gallery.id, 0).events;
+      expect(events).toHaveLength(5);
+      expect(events).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: "video", label: "film.mp4", status: "completed", bytes: original.length, country: "BE", city: "Ath" }),
+        expect.objectContaining({ kind: "video", status: "interrupted" }),
+        expect.objectContaining({ kind: "all", status: "completed", item_count: 1 }),
+        expect.objectContaining({ kind: "social", label: "Instagram · Film", status: "completed" }),
+      ]));
+      const stats = await activityLoader(createRouteArgs(new Request(`http://127.0.0.1:3000/admin/galleries/${gallery.id}/statistics`, { headers: { Cookie: adminCookie } }), { id: gallery.id }));
+      expect((await stats.json()).summary).toEqual(summary);
+    });
+
+    it("recovers historical download logs without inventing dates or duplicating repeated imports", () => {
+      const { gallery, mediaId } = createVideoFixture(Buffer.from("video"));
+      const log = path.join(tmpDir, "server.log");
+      const snapshot = path.join(tmpDir, "snapshot");
+      const envFile = path.join(tmpDir, "production.env");
+      const src = path.resolve("../../scripts/gallery-activity-history.mjs");
+      const original = `GET /api/gallery/${gallery.public_id}/download/original/${mediaId} 200 5 - 1.000 ms`;
+      fs.writeFileSync(log, [original, original, `GET /fr/galerie/${gallery.public_id} 200 - - 7.0 ms`, `GET /api/gallery/${gallery.public_id}/download?type=photos 200 - - 3.0 ms`, `HEAD /api/gallery/${gallery.public_id}/download?type=all 200 - - 3.0 ms`, `GET /api/gallery/${gallery.public_id}/media/${mediaId} 200 5 - 1.000 ms`, `GET /api/gallery/${gallery.public_id}/download?type=all 404 - - 1.000 ms`].join("\n") + "\n");
+      fs.writeFileSync(envFile, `GALLERY_DB_PATH=${testDbPath}\n`);
+      execFileSync(process.execPath, [src, "snapshot", log, snapshot]);
+      getGalleryDb().prepare("UPDATE gallery_schema SET applied_at=? WHERE version=8").run(Date.now() + 1000);
+      execFileSync(process.execPath, [src, "import", snapshot, envFile]);
+      execFileSync(process.execPath, [src, "import", snapshot, envFile]);
+      expect(getGalleryActivitySummaries()[gallery.id]).toMatchObject({ visits: 1, downloads: 3, historical: 3, completed: 0, lastDownload: null });
+      expect(getGalleryActivity(gallery.id, 0).events.every(event => event.occurred_at === null && event.status === "historical")).toBe(true);
+    });
     it("serves private preview ranges while keeping the original URL and downloads stable", async () => {
       const original = Buffer.from("original-film-content");
       const { gallery, plainCode, mediaId } = createVideoFixture(original);
