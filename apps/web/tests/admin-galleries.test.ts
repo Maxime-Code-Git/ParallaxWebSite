@@ -16,9 +16,10 @@ import { loader as clientMediaLoader } from "../app/routes/api/gallery-media";
 import { loader as originalLoader } from "../app/routes/api/gallery-download-original";
 import { loader as clientGalleryLoader } from "../app/routes/public/gallery";
 import { action as socialAction, loader as socialAdminLoader } from "../app/routes/admin/galleries-social";
+import { action as socialCoverAction } from "../app/routes/api/admin-social-cover";
 import { loader as socialMediaLoader } from "../app/routes/api/gallery-social";
 import { galleryVideoPreviewSegments, getGalleryVideoPreviewStatus, startGalleryVideoPreview } from "../app/lib/gallery-video-preview.server";
-import { saveSocialPost, reuseGalleryMedia, getSocialPost, setSocialPostStatus, socialVideoPreviewSegments, getSocialVideoPreviewStatus, deleteSocialAsset } from "../app/lib/gallery-social.server";
+import { saveSocialPost, reuseGalleryMedia, getSocialPost, setSocialPostStatus, socialVideoPreviewSegments, socialVideoPosterSegments, socialVideoCoverSegments, getSocialVideoPreviewStatus, deleteSocialAsset } from "../app/lib/gallery-social.server";
 import {
   closeGalleryDb,
   getGalleryDb,
@@ -304,6 +305,141 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
       expect(fs.readFileSync(file)).toEqual(original);
       deleteSocialAsset(gallery.id, postId, assetId);
       expect(fs.existsSync(output)).toBe(false);
+      expect(fs.readFileSync(file)).toEqual(original);
+    }, 30_000);
+
+    it.runIf(ffmpegAvailable)("generates and caches the first video frame as a private cover without requiring compression", async () => {
+      const source = path.join(tmpDir, "cover-source.mp4");
+      execFileSync("ffmpeg", [
+        "-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=1080x1920:d=0.3:r=30",
+        "-f", "lavfi", "-i", "color=blue:s=1080x1920:d=0.3:r=30",
+        "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-filter_complex_threads", "1",
+        "-c:v", "libx264", "-threads", "2", "-pix_fmt", "yuv420p", source,
+      ]);
+      const original = fs.readFileSync(source);
+      const { gallery, plainCode, mediaId, file } = createVideoFixture(original);
+      const form = new FormData();
+      form.set("platform", "Instagram"); form.set("format", "Reel"); form.set("title", "Couverture");
+      const postId = saveSocialPost(gallery.id, form);
+      reuseGalleryMedia(gallery.id, postId, [mediaId]);
+      setSocialPostStatus(gallery.id, postId, "published");
+      const assetId = getSocialPost(gallery.id, postId).assets[0].id;
+      const poster = path.join(testMediaPath, ...socialVideoPosterSegments(gallery.id, postId, assetId));
+      const params = { publicId: gallery.public_id, postId, assetId };
+      const url = `http://127.0.0.1:3000/api/gallery/${gallery.public_id}/social/${postId}/${assetId}?variant=poster`;
+      await expect(socialMediaLoader(createRouteArgs(new Request(url), params))).rejects.toMatchObject({ status: 401 });
+      expect(fs.existsSync(poster)).toBe(false);
+      const session = await getGallerySessionStorage().getSession();
+      const token = createGalleryCsrfToken();
+      session.set("csrfToken", token);
+      const auth = await authenticateGalleryCode(new Request("http://127.0.0.1:3000/fr/espace-client", {
+        headers: { Origin: "http://127.0.0.1:3000", "x-forwarded-for": "127.0.0.1" },
+      }), plainCode, token, session);
+      if (!auth.success) throw new Error("Fixture client login failed");
+      const request = () => socialMediaLoader(createRouteArgs(new Request(url, { headers: { Cookie: auth.sessionCookie } }), params));
+      const responses = await Promise.all([request(), request()]);
+      const images = await Promise.all(responses.map(async response => {
+        expect(response.status).toBe(200);
+        expect(response.headers.get("Content-Type")).toBe("image/jpeg");
+        expect(response.headers.get("Cache-Control")).toContain("no-store");
+        return Buffer.from(await response.arrayBuffer());
+      }));
+      expect(images[0]).toEqual(images[1]);
+      const metadata = await sharp(images[0]).metadata();
+      expect([metadata.width, metadata.height]).toEqual([540, 960]);
+      const { channels } = await sharp(images[0]).stats();
+      expect(channels[0].mean).toBeGreaterThan(200);
+      expect(channels[2].mean).toBeLessThan(30);
+      expect(getSocialVideoPreviewStatus(gallery.id, postId, assetId).state).toBe("missing");
+      const modified = fs.statSync(poster).mtimeMs;
+      await (await request()).arrayBuffer();
+      expect(fs.statSync(poster).mtimeMs).toBe(modified);
+      setSocialPostStatus(gallery.id, postId, "archived");
+      expect((await request()).status).toBe(404);
+      deleteSocialAsset(gallery.id, postId, assetId);
+      expect(fs.existsSync(poster)).toBe(false);
+      expect(fs.readFileSync(file)).toEqual(original);
+    }, 30_000);
+
+    it("uploads, selects from the gallery, replaces and removes a video cover, includes cover.jpg in the ZIP and preserves originals", async () => {
+      const original = Buffer.from("00000018667479706d70343200000000", "hex");
+      const { gallery, plainCode, mediaId, file } = createVideoFixture(original);
+      const form = new FormData();
+      form.set("platform", "Instagram"); form.set("format", "Reel"); form.set("title", "Cover");
+      const postId = saveSocialPost(gallery.id, form);
+      reuseGalleryMedia(gallery.id, postId, [mediaId]);
+      setSocialPostStatus(gallery.id, postId, "published");
+      const assetId = getSocialPost(gallery.id, postId).assets[0].id;
+      const params = { id: gallery.id, postId, assetId };
+      const url = `http://127.0.0.1:3000/api/admin/galleries/${gallery.id}/social/${postId}/${assetId}/cover`;
+      const png = await sharp({ create: { width: 1080, height: 1920, channels: 3, background: "red" } }).png().toBuffer();
+      const upload = (token: string, bytes = png) => {
+        const body = new FormData();
+        body.set("csrfToken", token);
+        body.set("file", new Blob([new Uint8Array(bytes)], { type: "image/png" }), "poster.png");
+        return socialCoverAction(createRouteArgs(new Request(url, { method: "POST", headers: { Cookie: adminCookie, Origin: "http://127.0.0.1:3000" }, body }), params));
+      };
+      expect((await upload("invalid")).status).toBe(403);
+      expect((await upload(csrfToken, Buffer.from("invalid image"))).status).toBe(415);
+      expect((await upload(csrfToken)).status).toBe(200);
+      const first = getSocialPost(gallery.id, postId).assets[0].customCover;
+      expect(first?.size).toBeGreaterThan(0);
+      const blue = await sharp({ create: { width: 1080, height: 1920, channels: 3, background: "blue" } }).png().toBuffer();
+      expect((await upload(csrfToken, blue)).status).toBe(200);
+      expect(getSocialPost(gallery.id, postId).assets[0].customCover?.revision).not.toBe(first?.revision);
+
+      const photoId = crypto.randomUUID();
+      const photo = await sharp({ create: { width: 1080, height: 1920, channels: 3, background: "#00ff00" } }).jpeg().toBuffer();
+      const photoPath = path.join(testMediaPath, gallery.id, photoId);
+      fs.writeFileSync(photoPath, photo);
+      const now = Date.now();
+      const insertPhoto = getGalleryDb().prepare(`INSERT INTO gallery_media (
+        id, gallery_id, media_type, sort_order, original_filename,
+        mime_type, file_size, content_hash, is_ready, created_at, updated_at
+      ) VALUES (?, ?, 'photo', 1, 'couverture.jpg', 'image/jpeg', ?, ?, 1, ?, ?)`);
+      insertPhoto.run(photoId, gallery.id, photo.length, photoId, now, now);
+      const other = createGallery({ title: "Autre galerie", clientName: "Client", projectDate: "2026-11-03" }).gallery;
+      const foreignId = crypto.randomUUID();
+      insertPhoto.run(foreignId, other.id, photo.length, foreignId, now, now);
+      const choose = (id: string, token = csrfToken) => socialCoverAction(createRouteArgs(new Request(url, {
+        method: "POST", headers: { Cookie: adminCookie, Origin: "http://127.0.0.1:3000" },
+        body: new URLSearchParams({ csrfToken: token, mediaId: id }),
+      }), params));
+      expect((await choose(photoId, "invalid")).status).toBe(403);
+      expect((await choose(mediaId)).status).toBe(404);
+      expect((await choose(foreignId)).status).toBe(404);
+      expect((await choose(photoId)).status).toBe(200);
+      expect(fs.readFileSync(photoPath)).toEqual(photo);
+      expect(getSocialPost(gallery.id, postId).assets).toHaveLength(1);
+      const session = await getGallerySessionStorage().getSession();
+      const token = createGalleryCsrfToken();
+      session.set("csrfToken", token);
+      const auth = await authenticateGalleryCode(new Request("http://127.0.0.1:3000/fr/espace-client", {
+        headers: { Origin: "http://127.0.0.1:3000", "x-forwarded-for": "127.0.0.1" },
+      }), plainCode, token, session);
+      if (!auth.success) throw new Error("Fixture client login failed");
+      const clientParams = { publicId: gallery.public_id, postId, assetId };
+      const base = `http://127.0.0.1:3000/api/gallery/${gallery.public_id}/social/${postId}`;
+      const coverUrl = `${base}/${assetId}?variant=poster`;
+      await expect(socialMediaLoader(createRouteArgs(new Request(coverUrl), clientParams))).rejects.toMatchObject({ status: 401 });
+      const headers = { Cookie: auth.sessionCookie };
+      const image = await socialMediaLoader(createRouteArgs(new Request(coverUrl, { headers }), clientParams));
+      expect(image.status).toBe(200);
+      const coverBytes = Buffer.from(await image.arrayBuffer());
+      const { channels } = await sharp(coverBytes).stats();
+      expect(channels[1].mean).toBeGreaterThan(200);
+      const zipResponse = await socialMediaLoader(createRouteArgs(new Request(base, { headers }), { publicId: gallery.public_id, postId }));
+      const zip = Buffer.from(await zipResponse.arrayBuffer());
+      expect(zip.includes(Buffer.from("cover.jpg"))).toBe(true);
+      expect(zip.includes(coverBytes)).toBe(true);
+      expect(zip.includes(original)).toBe(true);
+      const remove = await socialAction(createRouteArgs(new Request(`http://127.0.0.1:3000/admin/galleries/${gallery.id}/social?post=${postId}`, {
+        method: "POST", headers: { Cookie: adminCookie, Origin: "http://127.0.0.1:3000" },
+        body: new URLSearchParams({ intent: "removeCover", postId, assetId, csrfToken }),
+      }), { id: gallery.id }));
+      expect(remove.status).toBe(200);
+      expect(fs.existsSync(path.join(testMediaPath, ...socialVideoCoverSegments(gallery.id, postId, assetId)))).toBe(false);
+      expect(getSocialPost(gallery.id, postId).assets[0].customCover).toBeUndefined();
       expect(fs.readFileSync(file)).toEqual(original);
     }, 30_000);
   });

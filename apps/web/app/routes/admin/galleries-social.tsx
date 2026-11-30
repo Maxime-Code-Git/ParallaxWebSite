@@ -4,9 +4,9 @@ import { requireValidAdminSession, createAdminHeaders } from "../../lib/admin-au
 import { readStrictFormUrlEncoded, validateOrigin } from "../../lib/security.server";
 import { constantTimeEqual } from "../../lib/auth.server";
 import { getGalleryById, getGalleryMediaList } from "../../lib/gallery.server";
-import { getSocialGallery, saveSocialSettings, saveSocialPost, setSocialPostStatus, deleteSocialPost, reuseGalleryMedia, deleteSocialAsset, reorderSocialAssets, moveSocialAsset, moveSocialPost, getSocialVideoPreviewStatus, startSocialVideoPreview } from "../../lib/gallery-social.server";
+import { getSocialGallery, saveSocialSettings, saveSocialPost, setSocialPostStatus, deleteSocialPost, reuseGalleryMedia, deleteSocialAsset, removeSocialVideoCover, reorderSocialAssets, moveSocialAsset, moveSocialPost, getSocialVideoPreviewStatus, startSocialVideoPreview } from "../../lib/gallery-social.server";
 import type { GalleryVideoPreviewStatus } from "../../lib/gallery-video-preview.server";
-import { SOCIAL_PLATFORMS, SOCIAL_FORMATS, type SocialPost, type SocialPlatform } from "../../lib/gallery-social.shared";
+import { SOCIAL_PLATFORMS, SOCIAL_FORMATS, socialPosterUrl, type SocialAsset, type SocialPost, type SocialPlatform } from "../../lib/gallery-social.shared";
 import { GalleryBrowserUpload } from "../../components/admin/GalleryBrowserUpload";
 import { SocialPostCard } from "../../components/public/SocialGallery";
 import styles from "./galleries.module.css";
@@ -73,6 +73,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
         break;
       }
       case "removeAsset": deleteSocialAsset(gallery.id, postId, String(form.get("assetId"))); break;
+      case "removeCover": removeSocialVideoCover(gallery.id, postId, String(form.get("assetId"))); break;
       case "generateVideoPreview": {
         const result = startSocialVideoPreview(gallery.id, postId, String(form.get("assetId")));
         if (result === "not_found" || result === "busy") {
@@ -146,13 +147,73 @@ function MediaPicker({ galleryId, media, postId, csrfToken }: { galleryId: strin
   </Form>;
 }
 
-function MediaOrder({ post, apiBase, csrfToken, videoPreviews, generatingPreview, submitting }: {
-  post: SocialPost; apiBase: string; csrfToken: string; videoPreviews: Record<string, GalleryVideoPreviewStatus>; generatingPreview: boolean; submitting: boolean;
+function VideoCoverEditor({ galleryId, photos, postId, asset, apiBase, csrfToken }: {
+  galleryId: string; photos: LoaderData["media"]; postId: string; asset: SocialAsset; apiBase: string; csrfToken: string;
+}) {
+  const fetcher = useFetcher<{ success?: boolean; error?: string }>();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [selectedPhoto, setSelectedPhoto] = useState("");
+  const uploading = fetcher.state !== "idle";
+  const action = `${apiBase}/${postId}/${asset.id}/cover`;
+  const visiblePhotos = pickerOpen ? photos.filter(photo => photo.filename.toLowerCase().includes(query.trim().toLowerCase())) : [];
+  return <div className={socialStyles.videoPreviewControls}>
+    <small className={styles.codeMeta}>{asset.customCover ? "Couverture personnalisée · incluse dans le ZIP." : "Couverture automatique : première image de la vidéo."}</small>
+    <label className={`${styles.btn} ${styles.btnSecondary} ${styles.btnSmall} ${styles.cursorPointer}`}>
+      {uploading ? "Enregistrement…" : asset.customCover ? "Changer la couverture" : "Importer une couverture"}
+      <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" className={styles.fileInputHidden}
+        aria-label={`Couverture de ${asset.filename}`} disabled={uploading}
+        onChange={event => {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          const form = new FormData();
+          form.append("csrfToken", csrfToken);
+          form.append("file", file);
+          fetcher.submit(form, { method: "post", action, encType: "multipart/form-data" });
+          event.target.value = "";
+        }} />
+    </label>
+    <button type="button" className={`${styles.btn} ${styles.btnSecondary} ${styles.btnSmall}`} disabled={uploading || !photos.length}
+      aria-expanded={pickerOpen} onClick={() => {
+        setPickerOpen(open => !open);
+        setSelectedPhoto("");
+        setQuery("");
+      }}>Choisir dans la galerie</button>
+    {pickerOpen && <div className={`${socialStyles.form} ${socialStyles.coverPicker}`}>
+      <label>Rechercher une photo<input value={query} onChange={event => { setQuery(event.target.value); setSelectedPhoto(""); }} placeholder="Nom du fichier" /></label>
+      <div className={socialStyles.coverGrid} aria-label="Photos de la galerie">
+        {visiblePhotos.map(photo => <button key={photo.id} type="button" className={socialStyles.coverChoice}
+          aria-pressed={selectedPhoto === photo.id} disabled={uploading} onClick={() => setSelectedPhoto(photo.id)}>
+          <img src={`/api/admin/galleries/${galleryId}/media/${photo.id}?width=480&format=webp`} alt="" loading="lazy" />
+          <span>{photo.filename}</span>
+        </button>)}
+        {!visiblePhotos.length && <p>Aucune photo trouvée.</p>}
+      </div>
+      <button type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.btnSmall}`}
+        disabled={uploading || !photos.some(photo => photo.id === selectedPhoto)} onClick={() => {
+          fetcher.submit({ csrfToken, mediaId: selectedPhoto }, { method: "post", action });
+          setPickerOpen(false);
+        }}>Utiliser cette photo comme couverture</button>
+    </div>}
+    {asset.customCover && <Form method="post">
+      <input type="hidden" name="csrfToken" value={csrfToken} />
+      <input type="hidden" name="intent" value="removeCover" />
+      <input type="hidden" name="postId" value={postId} />
+      <input type="hidden" name="assetId" value={asset.id} />
+      <button disabled={uploading} className={`${styles.btn} ${styles.btnSecondary} ${styles.btnSmall}`}>Revenir à la couverture automatique</button>
+    </Form>}
+    {fetcher.data?.error && <p role="alert" className={styles.alertError}>{fetcher.data.error}</p>}
+  </div>;
+}
+
+function MediaOrder({ galleryId, media, post, apiBase, csrfToken, videoPreviews, generatingPreview, submitting }: {
+  galleryId: string; media: LoaderData["media"]; post: SocialPost; apiBase: string; csrfToken: string; videoPreviews: Record<string, GalleryVideoPreviewStatus>; generatingPreview: boolean; submitting: boolean;
 }) {
   const fetcher = useFetcher<{ success?: boolean; error?: string }>();
   const dragged = useRef<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const saving = fetcher.state !== "idle";
+  const photos = media.filter(item => item.type === "photo");
   const move = (id: string, position: number) => {
     const ids = post.assets.map(asset => asset.id);
     const from = ids.indexOf(id);
@@ -186,7 +247,7 @@ function MediaOrder({ post, apiBase, csrfToken, videoPreviews, generatingPreview
           onDragEnd={() => { dragged.current = null; setDropTarget(null); }}>⠿</span>
         {asset.type === "photo"
           ? <img className={socialStyles.assetThumb} src={`${apiBase}/${post.id}/${asset.id}`} alt="" loading="lazy" draggable={false} />
-          : <video className={socialStyles.assetThumb} src={`${apiBase}/${post.id}/${asset.id}${asset.hasVideoPreview ? "?variant=preview" : ""}`} muted playsInline preload="metadata" />}
+          : <img className={socialStyles.assetThumb} src={socialPosterUrl(apiBase, post.id, asset)} alt="" loading="lazy" draggable={false} />}
         <span className={socialStyles.assetName}>{asset.filename}<small>{asset.type === "photo" ? "Photo" : "Vidéo"}</small></span>
         <label className={socialStyles.position}>Position
           <select disabled={saving} aria-label={`Position de ${asset.filename}`} value={index + 1} onChange={event => move(asset.id, Number(event.target.value) - 1)}>
@@ -221,6 +282,7 @@ function MediaOrder({ post, apiBase, csrfToken, videoPreviews, generatingPreview
             </button>
           </Form>}
         </div>}
+        {asset.type === "video" && <VideoCoverEditor galleryId={galleryId} photos={photos} postId={post.id} asset={asset} apiBase={apiBase} csrfToken={csrfToken} />}
       </div>;
       })}
     </div>
@@ -292,10 +354,10 @@ export default function GallerySocialAdmin() {
             </section>;
           })}
         </aside>
-        <div className={socialStyles.editor}>
+        <div className={socialStyles.editor} key={selected?.id || "new"}>
           <section className={styles.sectionCard}>
             <h2>{selected ? `Modifier · ${selected.title}` : "Nouvelle publication"}</h2>
-            <Form method="post" className={socialStyles.form} key={selected?.id || "new"}>
+            <Form method="post" className={socialStyles.form}>
               {hidden(selected ? "save" : "create", selected?.id)}
               <PostFields post={selected} />
               <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`}>{selected ? "Enregistrer la publication" : "Créer le brouillon"}</button>
@@ -317,15 +379,15 @@ export default function GallerySocialAdmin() {
           {selected && <>
             <section className={styles.sectionCard}>
               <h2>Médias de la publication</h2>
-              <MediaOrder key={selected.id} post={selected} apiBase={apiBase} csrfToken={csrfToken} videoPreviews={videoPreviews} generatingPreview={generatingPreview} submitting={navigation.state !== "idle"} />
+              <MediaOrder galleryId={galleryId} media={media} post={selected} apiBase={apiBase} csrfToken={csrfToken} videoPreviews={videoPreviews} generatingPreview={generatingPreview} submitting={navigation.state !== "idle"} />
               <h3>Importer des fichiers dédiés</h3>
-              <GalleryBrowserUpload key={selected.id} galleryId={galleryId} directPublication galleryFolderName={selected.id} csrfToken={csrfToken} uploadEndpoint={`${apiBase}/${selected.id}/upload`} onUploadBatchComplete={() => revalidator.revalidate()} />
+              <GalleryBrowserUpload galleryId={galleryId} directPublication galleryFolderName={selected.id} csrfToken={csrfToken} uploadEndpoint={`${apiBase}/${selected.id}/upload`} onUploadBatchComplete={() => revalidator.revalidate()} />
               <h3>Réutiliser des photos ou vidéos de la galerie</h3>
-              <MediaPicker key={selected.id} galleryId={galleryId} media={media} postId={selected.id} csrfToken={csrfToken} />
+              <MediaPicker galleryId={galleryId} media={media} postId={selected.id} csrfToken={csrfToken} />
             </section>
             <section className={styles.sectionCard}>
               <h2>Aperçu de la publication</h2>
-              <SocialPostCard key={selected.id} post={selected} base={apiBase} />
+              <SocialPostCard post={selected} base={apiBase} />
             </section>
           </>}
         </div>

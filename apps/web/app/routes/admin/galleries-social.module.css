@@ -37,3 +37,9 @@
 .selectionNumber { margin-left: auto; flex: none; border-radius: 999px; min-width: 24px; padding: 3px 6px; text-align: center; background: #26384b; color: #71c7ff; }
 .videoPreviewControls { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid #303847; }
 .videoPreviewControls small { flex: 1; min-width: 180px; line-height: 1.45; }
+.coverPicker { flex: 1 0 100%; min-width: 0; margin: 0; }
+.coverGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(120px, 100%), 1fr)); gap: 8px; max-height: 340px; overflow: auto; padding: 6px; }
+.coverGrid .coverChoice { display: grid; gap: 5px; align-content: start; width: 100%; min-width: 0; padding: 5px; border: 1px solid #354054; border-radius: 8px; background: #10141d; color: #eef2f8; text-align: left; cursor: pointer; }
+.coverChoice[aria-pressed="true"] { border-color: #42b2ff; box-shadow: 0 0 0 2px #42b2ff; background: #26384b; }
+.coverChoice img { width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: 5px; background: #080b10; }
+.asset .coverChoice span { min-width: 0; font-size: .75rem; overflow-wrap: anywhere; }

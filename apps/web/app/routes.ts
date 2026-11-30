@@ -88,6 +88,7 @@ export default [
 
   // Admin Gallery APIs
   route("api/admin/galleries/:id/social/:postId/upload", "routes/api/admin-gallery-upload.ts", { id: "admin-social-upload" }),
+  route("api/admin/galleries/:id/social/:postId/:assetId/cover", "routes/api/admin-social-cover.ts"),
   route("api/admin/galleries/:id/social/:postId/:assetId?", "routes/api/gallery-social.ts", { id: "admin-gallery-social" }),
   route("api/admin/gallery-upload/:id", "routes/api/admin-gallery-upload.ts", { id: "api-gallery-upload" }),
   route("api/admin/galleries/:id/upload", "routes/api/admin-gallery-upload.ts", { id: "api-galleries-id-upload" }),

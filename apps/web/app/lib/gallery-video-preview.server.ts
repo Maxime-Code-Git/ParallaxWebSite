@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import { ENV } from "./env.server";
 import { getGalleryDb } from "./gallery-db.server";
 import { verifySecurePathChain } from "./media-image.server";
 import { openSecureMediaFile } from "./media-utils.server";
 
 export const PREVIEW_FILENAME = "video-v1.mp4";
+export const VIDEO_POSTER_FILENAME = "poster-v1.jpg";
 const MIN_DISK_FREE = 512 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_ENCODING_TIME = 2 * 60 * 60 * 1000;
@@ -19,6 +21,9 @@ class PreviewError extends Error {}
 
 let activeKey: string | undefined;
 const failures = new Map<string, string>();
+const posterJobs = new Map<string, Promise<void>>();
+let posterQueue = Promise.resolve();
+const execFileAsync = promisify(execFile);
 
 export function isGalleryVideoPreviewProcessing(galleryId: string, mediaId: string): boolean {
   return isVideoPreviewProcessing(galleryVideoPreviewSegments(galleryId, mediaId));
@@ -136,13 +141,7 @@ interface VideoPreviewTarget {
   stillExists: () => boolean;
 }
 
-async function generatePreview({ originalSegments, previewSegments: segments, mimeType, stillExists }: VideoPreviewTarget) {
-  const base = path.resolve(ENV.GALLERY_MEDIA_PATH);
-  const original = verifySecurePathChain(base, originalSegments, "file");
-  const originalSize = fs.statSync(original).size;
-  const directorySegments = segments.slice(0, -1);
-  const directory = path.join(base, ...directorySegments);
-
+export function ensurePreviewDirectory(base: string, directorySegments: string[]): string {
   for (let depth = 2; depth <= directorySegments.length; depth++) {
     const parts = directorySegments.slice(0, depth);
     try {
@@ -152,6 +151,15 @@ async function generatePreview({ originalSegments, previewSegments: segments, mi
     }
     verifySecurePathChain(base, parts, "directory");
   }
+  return path.join(base, ...directorySegments);
+}
+
+async function generatePreview({ originalSegments, previewSegments: segments, mimeType, stillExists }: VideoPreviewTarget) {
+  const base = path.resolve(ENV.GALLERY_MEDIA_PATH);
+  const original = verifySecurePathChain(base, originalSegments, "file");
+  const originalSize = fs.statSync(original).size;
+  const directorySegments = segments.slice(0, -1);
+  const directory = ensurePreviewDirectory(base, directorySegments);
   if (diskFree(directory) < MIN_DISK_FREE) {
     throw new PreviewError("Espace disque insuffisant pour générer l'aperçu.");
   }
@@ -177,6 +185,56 @@ async function generatePreview({ originalSegments, previewSegments: segments, mi
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Extracts the first decoded frame once, for both existing and new videos.
+ * Cache misses are deduplicated and serialized to bound CPU and disk usage.
+ */
+export function ensureVideoPoster(originalSegments: string[], posterSegments: string[], mimeType: string): Promise<void> {
+  if (hasVideoPreview(posterSegments)) return Promise.resolve();
+  const base = path.resolve(ENV.GALLERY_MEDIA_PATH);
+  const key = path.join(base, ...posterSegments);
+  const existing = posterJobs.get(key);
+  if (existing) return existing;
+  if (posterJobs.size >= 32) return Promise.reject(new PreviewError("Trop de couvertures vidéo en cours de génération."));
+
+  const job = posterQueue.then(async () => {
+    const original = verifySecurePathChain(base, originalSegments, "file");
+    const before = fs.statSync(original);
+    const directorySegments = posterSegments.slice(0, -1);
+    const directory = ensurePreviewDirectory(base, directorySegments);
+    if (diskFree(directory) < MIN_DISK_FREE) throw new PreviewError("Espace disque insuffisant pour la couverture vidéo.");
+    const workDir = fs.mkdtempSync(path.join(directory, ".poster-"));
+    const temporary = path.join(workDir, VIDEO_POSTER_FILENAME);
+    try {
+      await execFileAsync("ffmpeg", [
+        "-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-xerror",
+        "-protocol_whitelist", "file", "-f", mimeType === "video/webm" ? "matroska" : "mov",
+        "-threads", "1", "-max_pixels", "67108864", "-i", original,
+        "-map", "0:V:0", "-an", "-map_metadata", "-1", "-map_chapters", "-1",
+        "-filter_threads", "1", "-vf",
+        "scale=w='min(iw,960)':h='min(ih,960)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1",
+        "-frames:v", "1", "-c:v", "mjpeg", "-threads", "1", "-q:v", "4",
+        "-f", "image2", "-update", "1", temporary,
+      ], { timeout: 20_000, maxBuffer: 128 * 1024, env: { PATH: process.env.PATH, LANG: "C" } });
+      const size = fs.statSync(temporary).size;
+      if (!size || size > 2 * 1024 * 1024) throw new PreviewError("Couverture vidéo invalide.");
+      const after = fs.statSync(verifySecurePathChain(base, originalSegments, "file"));
+      if (before.ino !== after.ino || before.dev !== after.dev || before.size !== after.size || before.mtimeMs !== after.mtimeMs) {
+        throw new PreviewError("Le fichier vidéo a changé.");
+      }
+      verifySecurePathChain(base, directorySegments, "directory");
+      fs.chmodSync(temporary, 0o600);
+      fs.renameSync(temporary, key);
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  }).finally(() => { posterJobs.delete(key); });
+  posterJobs.set(key, job);
+  // A failed generation does not prevent subsequent videos from being processed.
+  posterQueue = job.catch(() => {});
+  return job;
 }
 
 /**
