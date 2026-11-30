@@ -1,5 +1,6 @@
 import { ENV } from "./env.server";
 import { getGalleryDb } from "./gallery-db.server";
+import type { Readable } from "node:stream";
 
 type DownloadKind = "photo" | "video" | "photos" | "videos" | "all" | "social";
 type DownloadDetails = { galleryId: string; kind: DownloadKind; label: string; itemCount: number };
@@ -33,16 +34,17 @@ export function recordGalleryVisit(request: Request, galleryId: string) {
 }
 
 // Track actual consumption of the response body, preserving streaming and backpressure.
-export function trackGalleryDownload(request: Request, source: ReadableStream<Uint8Array>, details: DownloadDetails, expectedBytes?: number): ReadableStream<Uint8Array> {
+export function trackGalleryDownload(request: Request, source: Readable, details: DownloadDetails, expectedBytes?: number): ReadableStream<Uint8Array> {
   const id = record(request, details.galleryId, details.kind, details.label, details.itemCount);
-  if (id === undefined) return source;
-  const reader = source.getReader();
+  const iterator = source[Symbol.asyncIterator]();
   let bytes = 0;
   let finished = false;
+  let cancelled = false;
   const finish = (status: "completed" | "interrupted") => {
     if (finished) return;
     finished = true;
     request.signal.removeEventListener("abort", abort);
+    if (id === undefined) return;
     try {
       getGalleryDb().prepare("UPDATE gallery_activity SET status = ?, bytes = ?, finished_at = ? WHERE id = ? AND gallery_id = ?")
         .run(status, bytes, Date.now(), id, details.galleryId);
@@ -50,13 +52,14 @@ export function trackGalleryDownload(request: Request, source: ReadableStream<Ui
       console.warn("Impossible d'enregistrer la fin du téléchargement.");
     }
   };
-  const abort = () => { finish("interrupted"); void reader.cancel().catch(() => undefined); };
+  const abort = () => { finish("interrupted"); source.destroy(); };
   request.signal.addEventListener("abort", abort, { once: true });
   if (request.signal.aborted) abort();
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
-        const result = await reader.read();
+        const result = await iterator.next();
+        if (cancelled) return;
         if (result.done) {
           finish(request.signal.aborted || (expectedBytes !== undefined && bytes !== expectedBytes) ? "interrupted" : "completed");
           controller.close();
@@ -66,12 +69,14 @@ export function trackGalleryDownload(request: Request, source: ReadableStream<Ui
         }
       } catch (error) {
         finish("interrupted");
-        controller.error(error);
+        if (!cancelled) controller.error(error);
       }
     },
-    cancel(reason) {
+    async cancel() {
+      cancelled = true;
       finish("interrupted");
-      return reader.cancel(reason);
+      source.destroy();
+      await iterator.return?.().catch(() => undefined);
     },
   }, { highWaterMark: 0 });
 }

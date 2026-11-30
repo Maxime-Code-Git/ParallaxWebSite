@@ -66,8 +66,7 @@ function downloadPost(request: Request, galleryId: string, post: SocialPost, hea
   zip.addBuffer(Buffer.from(postText(post), "utf8"), "publication.txt");
   zip.end();
   if (request.signal.aborted) abort();
-  const body = Readable.toWeb(output) as ReadableStream;
-  return new Response(admin ? body : trackGalleryDownload(request, body, {
+  return new Response(admin ? Readable.toWeb(output) as ReadableStream : trackGalleryDownload(request, output, {
     galleryId, kind: "social", label: `${post.platform} · ${post.title}`, itemCount: post.assets.length + socialCoverEntries(post).length,
   }), { headers: responseHeaders });
 }

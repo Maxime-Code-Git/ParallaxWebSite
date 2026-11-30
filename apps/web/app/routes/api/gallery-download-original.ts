@@ -1,4 +1,3 @@
-import { Readable } from "node:stream";
 import type { LoaderFunctionArgs } from "react-router";
 import {
   requireGalleryAccess,
@@ -54,9 +53,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     handle.close();
   });
 
-  const webStream = Readable.toWeb(stream) as ReadableStream;
-
-  return new Response(trackGalleryDownload(request, webStream, { galleryId: gallery.id, kind: media.media_type, label: media.original_filename, itemCount: 1 }, handle.size), {
+  return new Response(trackGalleryDownload(request, stream, { galleryId: gallery.id, kind: media.media_type, label: media.original_filename, itemCount: 1 }, handle.size), {
     status: 200,
     headers: {
       ...GALLERY_PRIVATE_HEADERS,

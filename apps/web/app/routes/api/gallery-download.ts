@@ -261,9 +261,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       { once: true }
     );
 
-    const webStream = Readable.toWeb(outputStream);
-
-    return new Response(trackGalleryDownload(request, webStream as ReadableStream, {
+    return new Response(trackGalleryDownload(request, outputStream, {
       galleryId: gallery.id, kind: typeParam, label: zipFilename, itemCount: filesToAdd.length,
     }), {
       status: 200,
