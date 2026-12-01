@@ -220,6 +220,16 @@
   margin-top: 16px;
 }
 
+.storedImages {
+  margin-top: 20px;
+  padding: 14px;
+  border: 1px solid #303847;
+  border-radius: 10px;
+}
+.storedImages strong { font-size: .85rem; }
+.storedImages .galleryCard { overflow-wrap: anywhere; }
+.storedFilter { display: flex; align-items: center; gap: 8px; margin: 12px 0; font-size: .85rem; color: #b4c2d2; }
+
 .galleryCard {
   background: #141822;
   border: 0.5px solid #232B3A;

@@ -11,6 +11,7 @@ import {
 } from "../../lib/portfolio-content.shared";
 import { getRawPortfolioContent, getPortfolioMediaPath } from "../../lib/portfolio-content.server";
 import { openPortfolioVariant, SafeImageError } from "../../lib/media-image.server";
+import { isProjectImageSlot } from "../../lib/portfolio-project-files.server";
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
   // 1. Authenticate admin session
@@ -39,10 +40,9 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     const { content } = getRawPortfolioContent();
     const mediaItem = content.media[imageId];
     if (
-      !mediaItem ||
-      mediaItem.ownerType !== ownerType ||
-      mediaItem.ownerId !== ownerId ||
-      mediaItem.mediaSlot !== slot
+      mediaItem ? (mediaItem.ownerType !== ownerType || mediaItem.ownerId !== ownerId || mediaItem.mediaSlot !== slot)
+        : !(new URL(request.url).searchParams.get("stored") === "1" && ownerType === "project" && UUID_REGEX.test(ownerId) &&
+          isProjectImageSlot(slot) && content.projects.some(project => project.id === ownerId))
     ) {
       return new Response(null, { status: 404 });
     }

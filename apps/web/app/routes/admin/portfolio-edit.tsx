@@ -30,6 +30,7 @@ import {
 import { RevisionConflictError, ValidationError } from "../../lib/site-content.server";
 import { parseVideoUrl, type VideoOrientation } from "../../lib/video";
 import { ResponsivePortfolioImage } from "../../components/public/ResponsivePortfolioImage";
+import { listStoredProjectImages, type StoredProjectImage } from "../../lib/portfolio-project-files.server";
 import styles from "./portfolio-edit.module.css";
 
 export function meta() {
@@ -57,6 +58,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       categories: content.categories || [],
       contentRevision: content.revision,
       media: content.media,
+      storedImages: listStoredProjectImages(content, project.id),
       csrfToken,
     },
     { headers: responseHeaders }
@@ -351,7 +353,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
   proj.coverImageId = coverImageId;
   proj.coverAlt = { fr: coverAltFr || proj.title.fr, en: coverAltEn || proj.title.en };
   proj.galleryImageIds = galleryImageIds;
-  proj.galleryAlt = galleryAlt;
+  proj.galleryAlt = galleryAlt && Object.fromEntries(Object.entries(galleryAlt).filter(([id]) => galleryImageIds.includes(id)));
   proj.video = videoObj;
   if (rawAdditionalVideos !== null || proj.additionalVideos) proj.additionalVideos = additionalVideos;
   if (rawAdditionalVideos !== null) delete proj.draftAdditionalVideoCoverImageIds;
@@ -441,6 +443,7 @@ interface LoaderData {
   categories: PortfolioCategoryItem[];
   contentRevision: string;
   media: Record<string, PortfolioMediaItem>;
+  storedImages: StoredProjectImage[];
   csrfToken: string;
 }
 
@@ -467,7 +470,7 @@ function VideoOrientationField({ id, name, value, label, onChange }: {
 }
 
 export default function AdminPortfolioEditPage() {
-  const { project, categories = [], contentRevision, media, csrfToken } = useLoaderData<LoaderData>();
+  const { project, categories = [], contentRevision, media, storedImages: initialStoredImages, csrfToken } = useLoaderData<LoaderData>();
   const actionData = useActionData<{ error?: string; success?: string; newRevision?: string; video?: PortfolioVideo | null; additionalVideos?: PortfolioVideo[] }>();
   const navigation = useNavigation();
   const isSaving = navigation.state === "submitting";
@@ -547,6 +550,10 @@ export default function AdminPortfolioEditPage() {
   const [galleryImageIds, setGalleryImageIds] = useState<string[]>(project.galleryImageIds || []);
   const [galleryAlt] = useState<Record<string, { fr: string; en: string }>>(project.galleryAlt || {});
   const [mediaRegistry, setMediaRegistry] = useState(media);
+  const [storedImages, setStoredImages] = useState<StoredProjectImage[]>(initialStoredImages || []);
+  const [showAllStoredImages, setShowAllStoredImages] = useState(false);
+  const [isChangingImage, setIsChangingImage] = useState(false);
+  useEffect(() => { if (initialStoredImages) setStoredImages(initialStoredImages); }, [initialStoredImages]);
 
   // Upload status states
   const [isUploadingCover, setIsUploadingCover] = useState(false);
@@ -560,7 +567,9 @@ export default function AdminPortfolioEditPage() {
   const videoCoverInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const additionalCoverInputs = useRef<Record<string, HTMLInputElement | null>>({});
-  const isUploadingAny = isUploadingCover || isUploadingVideoCover || isUploadingGallery || Boolean(uploadingAdditionalKey);
+  const isUploadingAny = isUploadingCover || isUploadingVideoCover || isUploadingGallery || Boolean(uploadingAdditionalKey) || isChangingImage;
+
+  const projectImagesUrl = `/api/admin/portfolio/${project.id}/images`;
 
   // Upload single image helper with dynamic revision tracking
   async function uploadImageFile(
@@ -594,6 +603,7 @@ export default function AdminPortfolioEditPage() {
 
     updateRevision(data.newRevision);
     setMediaRegistry((prev) => ({ ...prev, [data.imageId]: data.metadata }));
+    if (Array.isArray(data.storedImages)) setStoredImages(data.storedImages);
     return { imageId: data.imageId as string, newRevision: data.newRevision as string };
   }
 
@@ -694,9 +704,27 @@ export default function AdminPortfolioEditPage() {
     if (galleryInputRef.current) galleryInputRef.current.value = "";
   }
 
-  function removeGalleryImage(imageId: string) {
-    setGalleryImageIds((prev) => prev.filter((id) => id !== imageId));
+  async function changeProjectImage(intent: "remove" | "delete", imageId: string, slot?: StoredProjectImage["slot"]) {
+    if (isUploadingAny || isSaving) return;
+    setIsChangingImage(true);
+    setUploadError(null);
+    try {
+      const response = await fetch(projectImagesUrl, {
+        method: "POST",
+        body: new URLSearchParams({ csrfToken, revision: revisionRef.current, intent, imageId, ...(slot ? { slot, confirmed: "yes" } : {}) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Impossible de modifier l'image.");
+      updateRevision(data.newRevision);
+      setStoredImages(data.storedImages);
+      if (intent === "remove") setGalleryImageIds(previous => previous.filter(id => id !== imageId));
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : String(error));
+    } finally { setIsChangingImage(false); }
   }
+
+  const unpublishedImages = storedImages.filter(image => !image.active);
+  const visibleStoredImages = showAllStoredImages ? storedImages : unpublishedImages;
 
   function moveGalleryImage(index: number, direction: "up" | "down") {
     const target = direction === "up" ? index - 1 : index + 1;
@@ -1084,7 +1112,8 @@ export default function AdminPortfolioEditPage() {
                               <button
                                 type="button"
                                 className={styles.removeBtnText}
-                                onClick={() => removeGalleryImage(gid)}
+                                onClick={() => void changeProjectImage("remove", gid)}
+                                disabled={isUploadingAny || isSaving}
                                 aria-label={`Retirer la photo ${gIdx + 1} de la galerie`}
                               >
                                 Retirer
@@ -1101,6 +1130,24 @@ export default function AdminPortfolioEditPage() {
                       })}
                     </div>
                   )}
+                </div>
+                <div className={styles.storedImages}>
+                  <h3 className={styles.label}>Fichiers sur le Mac mini ({storedImages.length})</h3>
+                  <p className={styles.metaSubSm}>Le retrait de la galerie libère immédiatement une place. Les fichiers inutilisés encore stockés peuvent être supprimés définitivement ici.</p>
+                  <label className={styles.storedFilter}><input type="checkbox" checked={showAllStoredImages} onChange={event => setShowAllStoredImages(event.target.checked)} /> Afficher aussi les images utilisées</label>
+                  <p className={styles.metaSubSm}>{unpublishedImages.length} image(s) inutilisée(s)</p>
+                  {visibleStoredImages.length === 0 ? <p className={styles.metaSubSm}>Aucun fichier à afficher.</p> : <div className={styles.galleryGrid}>
+                    {visibleStoredImages.map(image => <div key={`${image.slot}/${image.id}`} className={styles.galleryCard}>
+                      <div className={styles.galleryThumbWrapper}>
+                        {image.variant && image.extension ? <img loading="lazy" src={`/admin/media/portfolio/project/${project.id}/${image.slot}/${image.id}/${image.variant}/${image.extension}?stored=1`} alt="Image stockée" /> : <p>Aperçu indisponible</p>}
+                      </div>
+                      <strong>{image.active ? "Utilisée" : "Non utilisée"}</strong>
+                      <span className={styles.metaSubSm}>{image.slot === "gallery" ? "Galerie" : image.slot === "cover" ? "Couverture" : "Couverture vidéo"} · {(image.bytes / 1024 / 1024).toFixed(2)} Mo</span>
+                      {!image.active && <button type="button" className={styles.removeBtnText} disabled={isUploadingAny || isSaving || galleryImageIds.includes(image.id) || coverImageId === image.id || videoCoverImageId === image.id || additionalVideos.some(video => video.coverImageId === image.id)} onClick={() => {
+                        if (window.confirm("Supprimer définitivement les fichiers de cette image du Mac mini ? Elle ne sera plus disponible pour les anciennes versions du projet.")) void changeProjectImage("delete", image.id, image.slot);
+                      }}>Supprimer définitivement</button>}
+                    </div>)}
+                  </div>}
                 </div>
               </div>
             </div>
