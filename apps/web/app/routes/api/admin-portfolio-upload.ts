@@ -37,6 +37,7 @@ import {
   RevisionConflictError,
   ValidationError,
 } from "../../lib/site-content.server";
+import { listStoredProjectImages } from "../../lib/portfolio-project-files.server";
 
 const MULTIPART_OVERHEAD_MARGIN = 64 * 1024;
 const MAX_BODY_SIZE = MAX_FILE_SIZE + MULTIPART_OVERHEAD_MARGIN;
@@ -492,6 +493,7 @@ export async function action({ request }: ActionFunctionArgs) {
         imageId: processedResult.imageId,
         metadata: metadataToStore,
         newRevision: saveResult.newRevision,
+        ...(ownerType === "project" ? { storedImages: listStoredProjectImages(saveResult.content, ownerId) } : {}),
       },
       {
         status: 200,

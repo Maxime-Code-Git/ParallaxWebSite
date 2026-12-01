@@ -514,6 +514,11 @@ export function getPublicPortfolioContent(customPath?: string): {
 export function prunePortfolioMediaRegistry(
   content: PortfolioContent
 ): Record<string, PortfolioMediaItem> {
+  const activeIds = getActivePortfolioMediaIds(content);
+  return Object.fromEntries(Object.entries(content.media || {}).filter(([id]) => activeIds.has(id)));
+}
+
+export function getActivePortfolioMediaIds(content: PortfolioContent): Set<string> {
   const activeIds = new Set<string>();
 
   if (Array.isArray(content.categories)) {
@@ -549,15 +554,7 @@ export function prunePortfolioMediaRegistry(
     }
   }
 
-  const pruned: Record<string, PortfolioMediaItem> = {};
-  if (content.media) {
-    for (const [id, meta] of Object.entries(content.media)) {
-      if (activeIds.has(id)) {
-        pruned[id] = meta;
-      }
-    }
-  }
-  return pruned;
+  return activeIds;
 }
 
 /**

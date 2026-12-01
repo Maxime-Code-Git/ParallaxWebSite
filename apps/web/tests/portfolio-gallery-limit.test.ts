@@ -9,6 +9,8 @@ import { loader as portfolioPublicLoader } from "../app/routes/public/portfolio"
 import { loader as adminPortfolioLoader, action as adminPortfolioAction } from "../app/routes/admin/portfolio";
 import { loader as adminPortfolioEditLoader, action as adminPortfolioEditAction } from "../app/routes/admin/portfolio-edit";
 import { action as adminPortfolioUploadAction } from "../app/routes/api/admin-portfolio-upload";
+import { action as projectImagesAction } from "../app/routes/api/admin-project-images";
+import { loader as adminVariantLoader } from "../app/routes/admin/portfolio-media";
 import { loader as portfolioVariantLoader } from "../app/routes/media/portfolio-variant";
 import { getSession, commitSession } from "../app/lib/session.server";
 import { computeCredentialVersion } from "../app/lib/auth.server";
@@ -236,6 +238,50 @@ describe("Portfolio Gallery Limit: 21 Photos (Lot 3 Extension)", () => {
 
   it("verifies MAX_PORTFOLIO_PROJECT_GALLERY_PHOTOS constant is 21", () => {
     expect(MAX_PORTFOLIO_PROJECT_GALLERY_PHOTOS).toBe(21);
+  });
+
+  it("frees a gallery slot immediately, lists retained files, replaces the photo and deletes only unused files", async () => {
+    const { projectId, coverId, galleryIds, revision } = await setupProjectWithPhotos(21);
+    const { content } = getRawPortfolioContent();
+    const project = content.projects.find(p => p.id === projectId)!;
+    project.galleryImageIds = galleryIds;
+    fs.writeFileSync(testPortfolioContent, JSON.stringify(content), "utf-8");
+    const removed = galleryIds[0];
+    const directory = path.join(testPortfolioMedia, "projects", projectId, "gallery", removed);
+    const url = `http://localhost:3000/api/admin/portfolio/${projectId}/images`;
+    const mutate = async (intent: string, imageId: string, rev: string, slot = "gallery") => {
+      const body = new FormData();
+      for (const [key, value] of Object.entries({ intent, imageId, revision: rev, slot, confirmed: "yes", csrfToken: "test-csrf-token-limit-21-photos" })) body.set(key, value);
+      const { request } = await createAuthenticatedAdminRequest("POST", url, body);
+      return projectImagesAction(makeActionArgs(request, { id: projectId }));
+    };
+    expect((await mutate("delete", coverId, revision, "cover")).status).toBe(400);
+    expect((await mutate("delete", removed, revision)).status).toBe(400);
+    const removeResponse = await mutate("remove", removed, revision);
+    expect(removeResponse.status).toBe(200);
+    const removedData = await removeResponse.json();
+    expect(removedData.storedImages).toEqual(expect.arrayContaining([expect.objectContaining({ id: removed, active: false, slot: "gallery" })]));
+    expect(fs.existsSync(directory)).toBe(true);
+    expect(getRawPortfolioContent().content.projects.find(p => p.id === projectId)?.galleryImageIds).toHaveLength(20);
+    const { request: previewRequest } = await createAuthenticatedAdminRequest("GET", `http://localhost:3000/admin/media/portfolio/project/${projectId}/gallery/${removed}/640p/webp?stored=1`);
+    const preview = await adminVariantLoader(makeLoaderArgs(previewRequest, { ownerType: "project", ownerId: projectId, slot: "gallery", imageId: removed, variant: "640p", ext: "webp" }));
+    expect(preview.status).toBe(200);
+    await preview.arrayBuffer();
+    const { body, boundary } = createMultipartBody("replacement.jpg", "image/jpeg", await createTestImageBuffer());
+    const { request: upload } = await createAuthenticatedAdminRequest("POST", "http://localhost:3000/api/admin/portfolio-upload", body, {
+      "Content-Type": `multipart/form-data; boundary=${boundary}`, "x-csrf-token": "test-csrf-token-limit-21-photos",
+      "x-portfolio-owner-type": "project", "x-portfolio-owner-id": projectId, "x-portfolio-media-slot": "gallery", "x-portfolio-revision": removedData.newRevision,
+    });
+    const uploaded = await adminPortfolioUploadAction(makeActionArgs(upload));
+    expect(uploaded.status).toBe(200);
+    const uploadedData = await uploaded.json();
+    expect(getRawPortfolioContent().content.projects.find(p => p.id === projectId)?.galleryImageIds).toHaveLength(21);
+    expect((await mutate("delete", removed, revision)).status).toBe(409);
+    const deleted = await mutate("delete", removed, uploadedData.newRevision);
+    expect(deleted.status).toBe(200);
+    expect(fs.existsSync(directory)).toBe(false);
+    expect(getRawPortfolioContent().content.projects.find(p => p.id === projectId)?.galleryImageIds).toHaveLength(21);
+    expect((await deleted.json()).storedImages.some((image: { id: string }) => image.id === removed)).toBe(false);
   });
 
   it("accepts and persists exactly 21 photos in admin portfolio-edit after reload", async () => {

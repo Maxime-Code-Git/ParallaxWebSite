@@ -102,6 +102,7 @@ export default [
   // Media API & Public variants serving
   route("api/admin/media-upload", "routes/api/admin-media-upload.ts"),
   route("api/admin/portfolio-upload", "routes/api/admin-portfolio-upload.ts"),
+  route("api/admin/portfolio/:id/images", "routes/api/admin-project-images.ts"),
   route("media/site/:location/:imageId/:variant/:ext", "routes/media/site-variant.ts"),
   route("media/portfolio/:ownerType/:ownerId/:slot/:imageId/:variant/:ext", "routes/media/portfolio-variant.ts"),
   route("admin/media/portfolio/:ownerType/:ownerId/:slot/:imageId/:variant/:ext", "routes/admin/portfolio-media.ts"),
