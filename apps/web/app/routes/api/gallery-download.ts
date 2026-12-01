@@ -8,6 +8,7 @@ import {
   GALLERY_PRIVATE_HEADERS,
 } from "../../lib/gallery-auth.server";
 import { getGalleryMediaList } from "../../lib/gallery.server";
+import { trackGalleryDownload } from "../../lib/gallery-activity.server";
 import {
   openSecureMediaFile,
   buildContentDisposition,
@@ -242,6 +243,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     zipfile.end();
 
     const outputStream = zipfile.outputStream as Readable;
+    zipfile.on("error", error => outputStream.destroy(error));
 
     outputStream.on("close", releaseSlot);
     outputStream.on("end", releaseSlot);
@@ -259,9 +261,9 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       { once: true }
     );
 
-    const webStream = Readable.toWeb(outputStream);
-
-    return new Response(webStream as ReadableStream, {
+    return new Response(trackGalleryDownload(request, outputStream, {
+      galleryId: gallery.id, kind: typeParam, label: zipFilename, itemCount: filesToAdd.length,
+    }), {
       status: 200,
       headers: {
         ...GALLERY_PRIVATE_HEADERS,

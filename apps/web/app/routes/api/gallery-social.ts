@@ -6,6 +6,7 @@ import { requireValidAdminSession, createAdminHeaders } from "../../lib/admin-au
 import { getPublishedSocialPost, getSocialPost, openSocialAsset, openSocialVideoPreview, openSocialVideoPoster, openSocialVideoCover, socialCoverEntries } from "../../lib/gallery-social.server";
 import { buildContentDisposition, parseRangeHeader, type SecureMediaHandle } from "../../lib/media-utils.server";
 import type { SocialPost } from "../../lib/gallery-social.shared";
+import { trackGalleryDownload } from "../../lib/gallery-activity.server";
 
 let activeDownloads = 0;
 
@@ -13,7 +14,7 @@ function postText(post: SocialPost) {
   return [post.title, [post.platform, post.format].join(" · "), post.account, post.caption, post.hashtags, post.notes].filter(Boolean).join("\n\n");
 }
 
-function downloadPost(request: Request, galleryId: string, post: SocialPost, headers: HeadersInit): Response {
+function downloadPost(request: Request, galleryId: string, post: SocialPost, headers: HeadersInit, admin: boolean): Response {
   const responseHeaders = new Headers(headers);
   responseHeaders.set("Content-Type", "application/zip");
   responseHeaders.set("Content-Disposition", buildContentDisposition("attachment", `${post.platform}-${post.title}.zip`));
@@ -65,7 +66,9 @@ function downloadPost(request: Request, galleryId: string, post: SocialPost, hea
   zip.addBuffer(Buffer.from(postText(post), "utf8"), "publication.txt");
   zip.end();
   if (request.signal.aborted) abort();
-  return new Response(Readable.toWeb(output) as ReadableStream, { headers: responseHeaders });
+  return new Response(admin ? Readable.toWeb(output) as ReadableStream : trackGalleryDownload(request, output, {
+    galleryId, kind: "social", label: `${post.platform} · ${post.title}`, itemCount: post.assets.length + socialCoverEntries(post).length,
+  }), { headers: responseHeaders });
 }
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
@@ -89,7 +92,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     return new Response(null, { status: 404, headers });
   }
   if (!post) return new Response(null, { status: 404, headers });
-  if (!params.assetId) return downloadPost(request, galleryId, post, headers);
+  if (!params.assetId) return downloadPost(request, galleryId, post, headers, admin);
   const asset = post.assets.find(item => item.id === params.assetId);
   if (!asset) return new Response(null, { status: 404, headers });
   try {

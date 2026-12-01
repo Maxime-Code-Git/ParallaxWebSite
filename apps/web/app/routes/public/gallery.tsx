@@ -26,6 +26,7 @@ import { hasGalleryVideoPreview } from "../../lib/gallery-video-preview.server";
 import styles from "./gallery.module.css";
 import { SocialGallery } from "../../components/public/SocialGallery";
 import { getSocialGallery } from "../../lib/gallery-social.server";
+import { recordGalleryVisit } from "../../lib/gallery-activity.server";
 import type { SocialGallery as SocialGalleryData } from "../../lib/gallery-social.shared";
 
 export interface ClientPhotoItem {
@@ -114,6 +115,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     fr: `/fr/galerie/${publicId}`,
     en: `/en/gallery/${publicId}`,
   };
+  recordGalleryVisit(request, gallery.id);
 
   return Response.json(
     {
@@ -560,6 +562,11 @@ export default function GalleryPage() {
 
       {/* Logout Action */}
       <section className={styles.logoutArea}>
+        <p className={styles.activityNotice}>{isEn
+          ? "Gallery visits and downloads are logged to track content delivery, including approximate location when available."
+          : "Les consultations et téléchargements sont enregistrés pour le suivi de la livraison, avec une localisation approximative lorsqu’elle est disponible."}{" "}
+          <a href={isEn ? "/en/privacy-policy" : "/fr/confidentialite"}>{isEn ? "Privacy policy" : "Politique de confidentialité"}</a>.
+        </p>
         <Form method="post" action="/api/gallery/logout">
           <button type="submit" className={styles.btnLogout}>
             {isEn ? "Log out of gallery" : "Se déconnecter de la galerie"}

@@ -797,6 +797,9 @@ export default function AdminGalleryEditPage() {
         </div>
 
         <div className={styles.headerActions}>
+          <Link to={`/admin/galleries/${gallery.id}/statistics`} className={`${styles.btn} ${styles.btnSecondary} ${styles.btnSmall}`}>
+            Statistiques
+          </Link>
           <Link to={`/admin/galleries/${gallery.id}/social`} className={`${styles.btn} ${styles.btnSecondaryAccent} ${styles.btnSmall}`}>
             Réseaux sociaux
           </Link>
