@@ -47,6 +47,7 @@ import { action as publicViewAction } from "../app/routes/api/public-page-view";
 import { loader as publicStatisticsLoader } from "../app/routes/admin/statistics";
 import { createDefaultPortfolioContent, getPublicPortfolioContent } from "../app/lib/portfolio-content.server";
 import { getPortfolioProjectUrl } from "../app/lib/localized-urls";
+import { getPublicStatistics, recordPublicPageView } from "../app/lib/public-statistics.server";
 
 function createRouteArgs(request: Request, params: Record<string, string> = {}) {
   const url = new URL(request.url);
@@ -154,6 +155,8 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
     await record("/fr/projets/no-such-category");
     await record("/en", { "User-Agent": "Googlebot" });
     await record("/en", { "Sec-Purpose": "prefetch" });
+    const forbidden = await record("/en", { Origin: "https://example.invalid" });
+    expect(forbidden.status).toBe(403);
     const preference = await dashboardAction(createRouteArgs(new Request("http://127.0.0.1:3000/admin/dashboard", {
       method: "POST", headers: { Cookie: adminCookie, Origin: "http://127.0.0.1:3000" },
       body: new URLSearchParams({ csrfToken, excluded: "true" }),
@@ -169,6 +172,15 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
     expect(stats.total).toBe(3);
     expect(stats.daily).toHaveLength(7);
     expect(stats.projects).toEqual([expect.objectContaining({ id: project.id, views: 2 })]);
+    const browserRequest = new Request("http://127.0.0.1:3000/api/statistics/view", { headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36" } });
+    for (const days of [10, 40, 100]) {
+      expect(recordPublicPageView(browserRequest, "/en", new Date(Date.now() - days * 86_400_000))).toBe(true);
+    }
+    expect(getPublicStatistics(7).total).toBe(3);
+    expect(getPublicStatistics(30).total).toBe(4);
+    expect(getPublicStatistics(30).daily).toHaveLength(30);
+    expect(getPublicStatistics(90).total).toBe(5);
+    expect(getPublicStatistics(90).daily).toHaveLength(90);
     const dashboard = await dashboardLoader(createRouteArgs(new Request("http://127.0.0.1:3000/admin/dashboard", { headers: { Cookie: adminCookie + "; " + cookie } })));
     const dashboardData = await dashboard.json();
     expect(dashboardData.excluded).toBe(true);
