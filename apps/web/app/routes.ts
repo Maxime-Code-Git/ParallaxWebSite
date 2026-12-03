@@ -58,6 +58,8 @@ export default [
   route("admin/portfolio/:id", "routes/admin/portfolio-edit.tsx"),
   route("admin/portfolio/section/:category", "routes/admin/portfolio-section.tsx"),
   route("admin/galleries", "routes/admin/galleries-list.tsx"),
+  route("admin/gallery-groups", "routes/admin/gallery-groups.tsx"),
+  route("admin/galleries/:id/review", "routes/admin/galleries-review.tsx"),
   route("admin/galleries/new", "routes/admin/galleries-new.tsx"),
   route("admin/galleries/:id", "routes/admin/galleries-edit.tsx"),
   route("admin/galleries/:id/social", "routes/admin/galleries-social.tsx"),
@@ -76,11 +78,14 @@ export default [
   route("en/client-area", "routes/public/client-login.tsx", { id: "en-client-login" }),
 
   // Client Gallery FR/EN
+  route("fr/groupe/:groupId", "routes/public/gallery-group.tsx", { id: "fr-gallery-group" }),
+  route("en/group/:groupId", "routes/public/gallery-group.tsx", { id: "en-gallery-group" }),
   route("fr/galerie/:publicId", "routes/public/gallery.tsx", { id: "fr-gallery" }),
   route("en/gallery/:publicId", "routes/public/gallery.tsx", { id: "en-gallery" }),
 
   // Client Gallery APIs
   route("api/gallery/logout", "routes/api/gallery-logout.ts"),
+  route("api/gallery/:publicId/review", "routes/api/gallery-review.ts"),
   route("api/gallery/:publicId/photos", "routes/api/gallery-photos.ts"),
   route("api/gallery/:publicId/media/:mediaId", "routes/api/gallery-media.ts"),
   route("api/gallery/:publicId/media/:mediaId/poster", "routes/api/gallery-media-poster.ts"),

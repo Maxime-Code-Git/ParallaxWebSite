@@ -43,6 +43,7 @@ export default function AdminGalleriesListPage() {
           <h1 className={styles.pageTitle}>Galeries clients</h1>
         </div>
         <div className={styles.headerActions}>
+          <Link to="/admin/gallery-groups" className={styles.btn}>Groupes clients</Link>
           <Link to="/admin/galleries/new" className={`${styles.btn} ${styles.btnPrimary}`}>
             + Nouvelle galerie
           </Link>

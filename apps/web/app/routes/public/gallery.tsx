@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
   Form,
+  Link,
   useLoaderData,
   type LoaderFunctionArgs,
 } from "react-router";
@@ -12,6 +13,8 @@ import { usePhotoSwipe } from "../../components/public/usePhotoSwipe";
 import { getSiteContent } from "../../lib/site-content.server";
 import {
   requireGalleryAccess,
+  getGallerySession,
+  galleryReviewToken,
   GALLERY_PRIVATE_HEADERS,
 } from "../../lib/gallery-auth.server";
 import {
@@ -27,6 +30,10 @@ import styles from "./gallery.module.css";
 import { SocialGallery } from "../../components/public/SocialGallery";
 import { getSocialGallery } from "../../lib/gallery-social.server";
 import { recordGalleryVisit } from "../../lib/gallery-activity.server";
+import { galleryPhotoIds, getClientReviews, reviewEnabled } from "../../lib/gallery-client-tools.server";
+import { formatGalleryDate, type ClientReview, type ReviewKind } from "../../lib/gallery-client-tools.shared";
+import { useGalleryFavorites } from "../../components/public/useGalleryFavorites";
+import { GalleryReviewControl } from "../../components/public/GalleryReviewControl";
 import type { SocialGallery as SocialGalleryData } from "../../lib/gallery-social.shared";
 
 export interface ClientPhotoItem {
@@ -36,6 +43,8 @@ export interface ClientPhotoItem {
   height: number | null;
   variants?: Record<number, { width: number; height: number }> | null;
 }
+
+const EMPTY_PHOTO_IDS: string[] = [];
 
 interface ClientVideoItem {
   id: string;
@@ -51,6 +60,11 @@ interface LoaderData {
   social?: SocialGalleryData;
   videos: ClientVideoItem[];
   totalPhotos: number;
+  photoIds: string[];
+  reviews: ClientReview[];
+  reviewEnabled: boolean;
+  reviewToken: string;
+  groupId?: string;
   hasMorePhotos: boolean;
   alternateUrls: { fr: string; en: string };
   common: ReturnType<typeof getSiteContent>["common"];
@@ -88,7 +102,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const lang: "fr" | "en" = url.pathname.startsWith("/en") ? "en" : "fr";
 
   // Enforces valid, unexpired, non-rotated session
-  const { gallery } = await requireGalleryAccess(request, publicId, undefined, false);
+  const { gallery, groupId } = await requireGalleryAccess(request, publicId, undefined, false);
 
   const photoPagination = getGalleryPhotosPaginated(gallery.id, 0, 24);
   const videoRows = getGalleryMediaList(gallery.id, "video");
@@ -125,6 +139,11 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       social: getSocialGallery(gallery.id, true),
       videos,
       totalPhotos: photoPagination.total,
+      photoIds: galleryPhotoIds(gallery.id),
+      reviews: getClientReviews(gallery.id),
+      reviewEnabled: reviewEnabled(gallery.id),
+      reviewToken: galleryReviewToken(await getGallerySession(request)),
+      groupId,
       hasMorePhotos: photoPagination.hasMore,
       alternateUrls,
       common,
@@ -136,6 +155,11 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 }
 
 export default function GalleryPage() {
+  const data = useLoaderData<LoaderData>();
+  return <GalleryContent key={data.gallery.publicId} data={data} />;
+}
+
+function GalleryContent({ data }: { data: LoaderData }) {
   const {
     lang,
     gallery,
@@ -145,14 +169,69 @@ export default function GalleryPage() {
     totalPhotos,
     hasMorePhotos,
     alternateUrls,
-    common,
-  } = useLoaderData<LoaderData>();
+    common, photoIds, reviews: initialReviews, reviewEnabled, reviewToken, groupId,
+  } = data;
 
   const isEn = lang === "en";
 
   const [photos, setPhotos] = useState<ClientPhotoItem[]>(initialPhotos);
   const [hasMore, setHasMore] = useState(hasMorePhotos);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const { ids: favorites, toggle: toggleFavorite, retain: retainFavorites } = useGalleryFavorites(gallery.publicId, photoIds ?? EMPTY_PHOTO_IDS);
+  const [showFavorites, setShowFavorites] = useState(false);
+  const [favoritePhotos, setFavoritePhotos] = useState<ClientPhotoItem[]>([]);
+  const [favoritesLoading, setFavoritesLoading] = useState(false);
+  const [favoritesError, setFavoritesError] = useState(false);
+  const [preparingDownload, setPreparingDownload] = useState(false);
+  const [downloadError, setDownloadError] = useState(false);
+  const [reviews, setReviews] = useState(initialReviews || []);
+  useEffect(() => { setReviews(initialReviews || []); }, [initialReviews]);
+  const visiblePhotos = showFavorites ? favoritePhotos.filter(photo => favorites.includes(photo.id)) : photos;
+  function savedReview(review: ClientReview) {
+    setReviews(previous => previous.map(item => item.id === review.id && item.kind === review.kind ? review : item));
+  }
+  function reviewControl(kind: ReviewKind, id: string) {
+    const review = reviews.find(item => item.id === id && item.kind === kind);
+    return review && <GalleryReviewControl key={kind + id + review.revision} review={review} lang={lang} publicId={gallery.publicId} csrfToken={reviewToken} onSaved={savedReview} />;
+  }
+
+  async function viewFavorites() {
+    if (showFavorites) { setShowFavorites(false); return; }
+    setShowFavorites(true);
+    setFavoritesLoading(true);
+    setFavoritesError(false);
+    try {
+      const response = await fetch("/api/gallery/" + gallery.publicId + "/photos", { method: "POST", body: new URLSearchParams({ ids: favorites.join(",") }) });
+      if (!response.ok) throw new Error("Unable to load favourites");
+      const selected: ClientPhotoItem[] = (await response.json()).photos;
+      setFavoritePhotos(selected);
+      retainFavorites(selected.map(photo => photo.id));
+    } catch { setFavoritesError(true); }
+    finally { setFavoritesLoading(false); }
+  }
+
+  async function downloadFavorites() {
+    setPreparingDownload(true);
+    setDownloadError(false);
+    try {
+      const result = await fetch("/api/gallery/" + gallery.publicId + "/download", {
+        method: "POST", body: new URLSearchParams({ ids: favorites.join(",") }),
+      });
+      if (!result.ok) throw new Error("Unable to prepare download");
+      const { href } = await result.json() as { href: string };
+      window.location.assign(href);
+    } catch { setDownloadError(true); }
+    finally { setPreparingDownload(false); }
+  }
+
+  function favoriteButton(photoId: string, inLightbox = false) {
+    const selected = favorites.includes(photoId);
+    return <button type="button" className={inLightbox ? styles.lightboxFavorite : styles.favoriteButton}
+      aria-label={selected ? (isEn ? "Remove from favourites" : "Retirer des favoris") : (isEn ? "Add to favourites" : "Ajouter aux favoris")}
+      aria-pressed={selected} onClick={() => { toggleFavorite(photoId); if (inLightbox && showFavorites && selected) closeLightbox(); }}>
+      <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill={selected ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.7"><path d="M12 20 4.5 12.5C-1 6 8 1 12 7c4-6 13-1 7.5 5.5Z" /></svg>
+    </button>;
+  }
 
   // Lightbox state
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -224,7 +303,7 @@ export default function GalleryPage() {
     }
   }, []);
 
-  const photoCount = photos.length;
+  const photoCount = visiblePhotos.length;
   const navigatePhoto = useCallback((direction: -1 | 1) => {
     if (lightboxIndex === null) return false;
     const next = lightboxIndex + direction;
@@ -284,7 +363,7 @@ export default function GalleryPage() {
     };
   }, []);
 
-  const activePhoto = lightboxIndex !== null ? photos[lightboxIndex] : null;
+  const activePhoto = lightboxIndex !== null ? visiblePhotos[lightboxIndex] : null;
 
   return (
     <div className={styles.container}>
@@ -313,7 +392,7 @@ export default function GalleryPage() {
             {gallery.location || (isEn ? "Private Gallery" : "Galerie privée")}
           </div>
           <h1 className={styles.heroTitle}>{gallery.title}</h1>
-          <div className={styles.heroDate}>{gallery.projectDate}</div>
+          <div className={styles.heroDate}>{formatGalleryDate(gallery.projectDate, lang)}</div>
         </div>
       </section>
 
@@ -325,7 +404,9 @@ export default function GalleryPage() {
         </section>
       )}
 
-      <SocialGallery social={social} base={`/api/gallery/${gallery.publicId}/social`} lang={lang} />
+      {groupId && <div className={styles.galleryTools}><Link className={styles.btnDownload} to={(isEn ? "/en/group/" : "/fr/groupe/") + groupId}>{isEn ? "Back to galleries" : "Retour aux galeries"}</Link></div>}
+      {reviewEnabled && <p className={styles.galleryTools}>{isEn ? "You can approve the proposed content or tell us what you would like us to change." : "Vous pouvez valider les contenus proposés ou nous indiquer les modifications souhaitées."}</p>}
+      <SocialGallery social={social} base={`/api/gallery/${gallery.publicId}/social`} lang={lang} renderReview={post => reviewControl("social", post.id)} />
 
       {/* Main Gallery Section */}
       {(totalPhotos > 0 || videos.length > 0 || !social?.posts.length) && <section className={styles.gallerySection}>
@@ -414,11 +495,24 @@ export default function GalleryPage() {
             : "Les téléchargements peuvent prendre plusieurs minutes selon la taille de l'archive."}
         </p>
 
+        {totalPhotos > 0 && <div className={styles.favoriteTools}>
+          <p>{isEn ? "Select your favourite images by clicking the heart. You can then view and download your selection." : "Sélectionnez vos images préférées en cliquant sur le cœur. Vous pourrez ensuite retrouver et télécharger votre sélection."}</p>
+          <div className={styles.actionButtons}>
+            <button type="button" className={styles.btnDownload} aria-pressed={showFavorites} onClick={viewFavorites} disabled={favoritesLoading}>
+              {showFavorites ? (isEn ? "All photos" : "Toutes les photos") : (isEn ? "View my favourites" : "Voir mes favoris")} ({favorites.length})
+            </button>
+            {favorites.length > 0 && <button type="button" className={styles.btnDownload} disabled={preparingDownload} onClick={downloadFavorites}>{isEn ? "Download favourites (ZIP)" : "Télécharger mes favoris (ZIP)"}</button>}
+          </div>
+          {downloadError && <p role="alert">{isEn ? "Unable to prepare the download." : "Impossible de préparer le téléchargement."}</p>}
+          {showFavorites && favoritesLoading && <p role="status">{isEn ? "Loading..." : "Chargement..."}</p>}
+          {showFavorites && favoritesError && <p role="alert">{isEn ? "Unable to load favourites." : "Impossible de charger les favoris."}</p>}
+          {showFavorites && !favoritesLoading && !favoritesError && visiblePhotos.length === 0 && <p>{isEn ? "No favourites selected." : "Aucun favori sélectionné."}</p>}
+        </div>}
         {/* Photos Masonry Grid */}
-        {photos.length > 0 && (
+        {visiblePhotos.length > 0 && (
           <>
             <div id="photos" className={styles.photosGrid}>
-              {photos.map((photo, idx) => {
+              {visiblePhotos.map((photo, idx) => {
                 const { srcSet, src } = buildPhotoSrcSet(
                   `/api/gallery/${gallery.publicId}/media`,
                   photo.id,
@@ -454,6 +548,7 @@ export default function GalleryPage() {
                         />
                       </picture>
                     </button>
+                    {favoriteButton(photo.id)}
 
                   <a
                     href={`/api/gallery/${gallery.publicId}/download/original/${photo.id}`}
@@ -487,7 +582,7 @@ export default function GalleryPage() {
             })}
             </div>
 
-            {hasMore && (
+            {!showFavorites && hasMore && (
               <div className={styles.loadMoreContainer}>
                 <button
                   type="button"
@@ -504,8 +599,8 @@ export default function GalleryPage() {
 
             <div className={styles.photosCount}>
               {isEn
-                ? `${photos.length} of ${totalPhotos} photos displayed`
-                : `${photos.length} sur ${totalPhotos} photos affichées`}
+                ? `${visiblePhotos.length} of ${showFavorites ? favorites.length : totalPhotos} photos displayed`
+                : `${visiblePhotos.length} sur ${showFavorites ? favorites.length : totalPhotos} photos affichées`}
             </div>
           </>
         )}
@@ -554,6 +649,7 @@ export default function GalleryPage() {
                     {isEn ? "Download original film" : "Télécharger l'original"}
                   </a>
                 </div>
+                {reviewControl("video", vid.id)}
               </div>
             ))}
           </div>
@@ -587,8 +683,8 @@ export default function GalleryPage() {
         aria-modal="true"
         aria-label={
           isEn
-            ? `Photo ${lightboxIndex! + 1} of ${photos.length}`
-            : `Photo ${lightboxIndex! + 1} sur ${photos.length}`
+            ? `Photo ${lightboxIndex! + 1} of ${visiblePhotos.length}`
+            : `Photo ${lightboxIndex! + 1} sur ${visiblePhotos.length}`
         }
         onClick={closeLightbox}
       >
@@ -616,7 +712,7 @@ export default function GalleryPage() {
           </button>
         )}
 
-        {lightboxIndex! < photos.length - 1 && (
+        {lightboxIndex! < visiblePhotos.length - 1 && (
           <button
             type="button"
             className={`${styles.lightboxNavBtn} ${styles.lightboxNext}`}
@@ -663,6 +759,7 @@ export default function GalleryPage() {
           )}
 
           <div className={styles.lightboxFooter}>
+            {favoriteButton(activePhoto.id, true)}
             <a
               href={`/api/gallery/${gallery.publicId}/download/original/${activePhoto.id}`}
               download
@@ -686,6 +783,7 @@ export default function GalleryPage() {
               <span>{isEn ? "Download original" : "Télécharger l'original"}</span>
             </a>
           </div>
+          {reviewControl("photo", activePhoto.id)}
         </div>
       </div>
     )}

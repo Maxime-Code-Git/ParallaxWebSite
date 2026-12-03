@@ -72,6 +72,7 @@ test.describe("Gallery Browser Upload E2E Scenarios", () => {
   test("Photos: 6 valid JPEGs > 5MB with concurrency <= 2, automated scan, import pipeline, DB persistence, and client gallery verification", async ({
     page,
   }) => {
+    test.setTimeout(120000);
     // 1. Connect to administration
     await page.goto("/admin");
     await page.fill('input[name="password"]', process.env.E2E_ADMIN_PASSWORD || "AdminSecret123!");
@@ -232,14 +233,70 @@ test.describe("Gallery Browser Upload E2E Scenarios", () => {
     const publicId = galRow.public_id;
     db.close();
 
+    // Configure approval on the first imported photo, and explicitly share it in a client group.
+    await page.goto("/admin/galleries/" + galleryId + "/review");
+    await page.getByRole("button", { name: "Activer la validation client" }).click();
+    await expect(page.getByText("Validation activée", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Soumettre à validation" }).first().click();
+    await expect(page.getByText("Photo · En attente de validation", { exact: true })).toBeVisible();
+    await page.goto("/admin/gallery-groups");
+    await page.getByLabel("Nom du nouveau groupe").fill("Groupe " + galleryTitle);
+    await page.getByRole("button", { name: "Créer", exact: true }).click();
+    await expect(page).toHaveURL(/group=/);
+    const groupId = new URL(page.url()).searchParams.get("group")!;
+    await page.getByLabel("Galerie à rattacher").selectOption(galleryId);
+    await page.getByRole("button", { name: "Rattacher", exact: true }).click();
+    await page.getByRole("button", { name: "Autoriser l'accès groupe" }).click();
+    await expect(page.getByText(/Accès groupe autorisé/)).toBeVisible();
+    await page.getByRole("button", { name: "Activer le code de groupe" }).click();
+    await expect(page.locator("code")).toContainText("PARALLAX-GROUPE-");
+    const groupCode = (await page.locator("code").textContent())!.trim();
+
     // 17. Connect to client gallery with its unique code
     await page.goto("/fr/espace-client");
+    await page.waitForLoadState("networkidle");
     await page.fill('input[name="code"]', clientCode!);
     await page.click('button[type="submit"]');
 
     // 18. Verify that the six media are visible in client gallery
-    await page.waitForURL(new RegExp(`/fr/galerie/${publicId}`));
+    await expect(page).toHaveURL(new RegExp(`/fr/galerie/${publicId}`));
     await expect(page.locator('[class*="photoCard"]')).toHaveCount(6, { timeout: 15000 });
+    await expect(page.getByText("27 octobre 2026", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Ajouter aux favoris" }).first().click();
+    await expect(page.getByRole("button", { name: "Voir mes favoris (1)" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Voir mes favoris (1)" })).toBeVisible();
+    await page.getByRole("button", { name: "Voir mes favoris (1)" }).click();
+    await expect(page.locator('[class*="photoCard"]')).toHaveCount(1);
+    const download = page.waitForEvent("download", { timeout: 30000 });
+    await page.getByRole("button", { name: "Télécharger mes favoris (ZIP)" }).click();
+    expect((await download).suggestedFilename()).toContain("favorites.zip");
+    await page.getByRole("button", { name: /Agrandir la photo/ }).click();
+    await page.getByText("En attente de validation", { exact: true }).click();
+    await page.getByLabel("Décision").selectOption("changes");
+    await page.getByLabel("Commentaire").fill("Ajuster la lumière");
+    await page.getByRole("button", { name: "Enregistrer la décision" }).click();
+    await expect(page.getByText("Votre décision a été enregistrée.")).toBeVisible();
+
+    await page.goto("/admin/galleries/" + galleryId + "/review");
+    await expect(page.getByText("Ajuster la lumière", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Rouvrir pour une nouvelle version" }).click();
+    await expect(page.getByText("Photo · En attente de validation", { exact: true })).toBeVisible();
+
+    // A group code can access the associated gallery, and revocation immediately blocks API access.
+    await page.goto("/fr/espace-client");
+    await page.waitForLoadState("networkidle");
+    await page.fill('input[name="code"]', groupCode);
+    await page.click('button[type="submit"]');
+    await expect(page).toHaveURL(/\/fr\/groupe\//);
+    await page.getByRole("link", { name: new RegExp(galleryTitle) }).click();
+    await expect(page).toHaveURL(new RegExp("/fr/galerie/" + publicId));
+    await expect(page.getByRole("link", { name: "Retour aux galeries" })).toBeVisible();
+    await page.goto("/admin/gallery-groups?group=" + groupId);
+    await page.getByRole("button", { name: "Révoquer le code" }).click();
+    await expect(page.getByText("Aucun code actif.")).toBeVisible();
+    expect((await page.request.get("/api/gallery/" + publicId + "/photos")).status()).toBe(401);
+
   });
 
   test("Videos: valid WebM video upload, automated scan, import pipeline, and client gallery verification", async ({

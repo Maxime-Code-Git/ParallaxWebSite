@@ -11,6 +11,8 @@ export async function loader(_args?: LoaderFunctionArgs) {
     "Disallow: /api/",
     "Disallow: /fr/galerie/",
     "Disallow: /en/gallery/",
+    "Disallow: /fr/groupe/",
+    "Disallow: /en/group/",
     "Disallow: /fr/espace-client",
     "Disallow: /en/client-area",
     "",
