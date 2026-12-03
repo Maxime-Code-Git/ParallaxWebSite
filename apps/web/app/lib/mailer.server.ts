@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import nodemailer, { type Transporter } from "nodemailer";
+import { isNotificationEmail } from "./notifications.shared";
 
 export interface ContactEmailPayload {
   name: string;
@@ -169,7 +170,7 @@ export function formatTimelineForEmail(timeline: string | undefined, lang: "fr" 
   return trimmed;
 }
 
-export async function sendContactEmail(data: ContactEmailPayload): Promise<void> {
+function ensureSmtpConfigured() {
   const diagnostic = getSmtpDiagnostic();
   if (diagnostic.status !== "configured") {
     throw new SmtpConfigError(
@@ -178,11 +179,12 @@ export async function sendContactEmail(data: ContactEmailPayload): Promise<void>
     );
   }
 
-  // Prevent CRLF injection in email/name/label
-  if (/[\r\n]/.test(data.email) || /[\r\n]/.test(data.name) || /[\r\n]/.test(data.projectTypeLabel)) {
-    throw new SmtpDeliveryError("Caractères non autorisés dans les en-têtes.", "INVALID_HEADER_CHARS");
-  }
+}
 
+interface SmtpMessage { to: string; subject: string; text: string; replyTo?: string; messageId?: string }
+
+async function sendSmtpMessage(message: SmtpMessage): Promise<void> {
+  ensureSmtpConfigured();
   if (activeSends >= MAX_CONCURRENT_SENDS) {
     throw new SmtpDeliveryError("Service temporairement saturé.", "SMTP_CONCURRENCY_LIMIT");
   }
@@ -199,7 +201,6 @@ export async function sendContactEmail(data: ContactEmailPayload): Promise<void>
     const user = process.env.SMTP_USER!.trim();
     const pass = process.env.SMTP_PASSWORD!;
     const fromEmail = process.env.CONTACT_FROM_EMAIL!.trim();
-    const toEmail = process.env.CONTACT_TO_EMAIL!.trim();
     const caCert = resolveCaCert(process.env.SMTP_CA_CERT);
 
     const isDirectTls = port === 465;
@@ -223,35 +224,9 @@ export async function sendContactEmail(data: ContactEmailPayload): Promise<void>
       socketTimeout: 15000,
     });
 
-    const isFr = data.lang === "fr";
-    const bodyLines = [
-      `Nouvelle demande de contact (Parallax - ${data.lang.toUpperCase()})`,
-      "--------------------------------------------------",
-      `Nom / société       : ${data.name.trim()}`,
-      `Email               : ${data.email.trim()}`,
-      `Téléphone           : ${data.phone?.trim() ? data.phone.trim() : (isFr ? "Non précisé" : "Not specified")}`,
-      `Échéance souhaitée  : ${formatTimelineForEmail(data.timeline, data.lang)}`,
-      `Type de projet      : ${data.projectTypeLabel} (${data.projectTypeId})`,
-      `Langue              : ${data.lang.toUpperCase()}`,
-      "--------------------------------------------------",
-      "Message :",
-      "",
-      data.message.trim(),
-      "",
-      "--------------------------------------------------",
-    ];
+    const info = await transporter.sendMail({ from: fromEmail, ...message });
 
-    const subject = `[Parallax] Nouvelle demande : ${data.projectTypeLabel} - ${data.name.trim()}`;
-
-    const info = await transporter.sendMail({
-      from: fromEmail,
-      to: toEmail,
-      replyTo: data.email.trim(),
-      subject,
-      text: bodyLines.join("\n"),
-    });
-
-    if (!info.accepted || !info.accepted.includes(toEmail)) {
+    if (!info.accepted || !info.accepted.includes(message.to)) {
       throw new SmtpDeliveryError(
         "Le destinataire n'a pas été accepté par le serveur SMTP.",
         "RECIPIENT_NOT_ACCEPTED",
@@ -283,4 +258,41 @@ export async function sendContactEmail(data: ContactEmailPayload): Promise<void>
       }
     }
   }
+}
+
+export async function sendContactEmail(data: ContactEmailPayload): Promise<void> {
+  ensureSmtpConfigured();
+  // Prevent CRLF injection in email/name/label
+  if (/[\r\n]/.test(data.email) || /[\r\n]/.test(data.name) || /[\r\n]/.test(data.projectTypeLabel)) {
+    throw new SmtpDeliveryError("Caractères non autorisés dans les en-têtes.", "INVALID_HEADER_CHARS");
+  }
+
+  const isFr = data.lang === "fr";
+  const bodyLines = [
+    `Nouvelle demande de contact (Parallax - ${data.lang.toUpperCase()})`,
+    "--------------------------------------------------",
+    `Nom / société       : ${data.name.trim()}`,
+    `Email               : ${data.email.trim()}`,
+    `Téléphone           : ${data.phone?.trim() ? data.phone.trim() : (isFr ? "Non précisé" : "Not specified")}`,
+    `Échéance souhaitée  : ${formatTimelineForEmail(data.timeline, data.lang)}`,
+    `Type de projet      : ${data.projectTypeLabel} (${data.projectTypeId})`,
+    `Langue              : ${data.lang.toUpperCase()}`,
+    "--------------------------------------------------",
+    "Message :",
+    "",
+    data.message.trim(),
+    "",
+    "--------------------------------------------------",
+  ];
+
+  const subject = `[Parallax] Nouvelle demande : ${data.projectTypeLabel} - ${data.name.trim()}`;
+
+  await sendSmtpMessage({ to: process.env.CONTACT_TO_EMAIL!.trim(), replyTo: data.email.trim(), subject, text: bodyLines.join("\n") });
+}
+
+export async function sendNotificationEmail(message: SmtpMessage): Promise<void> {
+  if (!isNotificationEmail(message.to) || /[\r\n]/.test(message.subject)) {
+    throw new SmtpDeliveryError("Destinataire ou objet invalide.", "INVALID_HEADER_CHARS");
+  }
+  await sendSmtpMessage(message);
 }

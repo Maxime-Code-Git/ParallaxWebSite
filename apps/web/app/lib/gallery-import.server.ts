@@ -3,6 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import sharp from "sharp";
 import { ENV } from "./env.server";
+import { startNotificationWorker, stopNotificationWorker } from "./notifications.server";
 import { getGalleryDb, processGalleryDeletions } from "./gallery-db.server";
 import { generateAllPreviews, removePreviews } from "./gallery-preview.server";
 import { verifySecurePathChain, imageProcessingLimiter, ConcurrencyLimitError } from "./media-image.server";
@@ -905,6 +906,7 @@ export function runRetentionAutoPurgeCycle(): number {
  */
 export function startGalleryBackgroundSupervisor(intervalMs = 3000): void {
   if (backgroundTimer) return;
+  startNotificationWorker();
 
   const runCycle = async () => {
     if (isRunningBackground) return;
@@ -925,6 +927,7 @@ export function startGalleryBackgroundSupervisor(intervalMs = 3000): void {
   backgroundTimer.unref();
 
   const cleanup = () => {
+    stopNotificationWorker();
     if (backgroundTimer) {
       clearInterval(backgroundTimer);
       backgroundTimer = null;
@@ -939,6 +942,7 @@ export function startGalleryBackgroundSupervisor(intervalMs = 3000): void {
  * Stops the background supervisor cleanly.
  */
 export function stopGalleryBackgroundSupervisor(): void {
+  stopNotificationWorker();
   if (backgroundTimer) {
     clearInterval(backgroundTimer);
     backgroundTimer = null;

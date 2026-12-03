@@ -6,6 +6,7 @@ import * as os from "node:os";
 import { execSync } from "node:child_process";
 import {
   sendContactEmail,
+  sendNotificationEmail,
   getSmtpDiagnostic,
   parseStrictPort,
   SmtpConfigError,
@@ -204,6 +205,21 @@ IP.1 = 127.0.0.1
         message: "Test TLS strict sans CA.",
       })
     ).rejects.toThrow(SmtpDeliveryError);
+  });
+
+  it("delivers internal notifications to the configured notification recipient", async () => {
+    process.env.SMTP_HOST = "127.0.0.1";
+    process.env.SMTP_PORT = String(port);
+    process.env.SMTP_USER = "testuser";
+    process.env.SMTP_PASSWORD = "testpass123";
+    process.env.CONTACT_FROM_EMAIL = "studio@parallax.test";
+    process.env.CONTACT_TO_EMAIL = "admin@parallax.test";
+    process.env.SMTP_CA_CERT = fs.readFileSync(certPath, "utf-8");
+    const count = capturedMessages.length;
+    await sendNotificationEmail({ to: "notifications@parallax.test", subject: "[Parallax] Notification", text: "Test interne", messageId: "<notification@parallax.test>" });
+    expect(capturedMessages).toHaveLength(count + 1);
+    expect(capturedMessages.at(-1)?.to).toEqual(["notifications@parallax.test"]);
+    expect(capturedMessages.at(-1)?.raw).toContain("Message-ID: <notification@parallax.test>");
   });
 
   it("successfully connects, performs STARTTLS with artificial CA, and delivers message to local SMTP server", async () => {

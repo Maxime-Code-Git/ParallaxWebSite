@@ -470,6 +470,36 @@ export function openGalleryDb(dbPath: string): DatabaseSync {
       db.prepare("INSERT INTO gallery_schema (version, name, applied_at) VALUES (10, 'parallax_gallery_client_tools_v10', ?)").run(Date.now());
     }
 
+    if (!db.prepare("SELECT version FROM gallery_schema WHERE version = 11").get()) {
+      db.exec(`
+        ALTER TABLE gallery_review_events ADD COLUMN notification_eligible INTEGER NOT NULL DEFAULT 0 CHECK(notification_eligible IN (0,1));
+        CREATE TABLE notification_settings (
+          id INTEGER PRIMARY KEY CHECK(id=1), config TEXT NOT NULL
+        );
+        CREATE TABLE notification_events (
+          event_key TEXT PRIMARY KEY, kind TEXT NOT NULL, gallery_id TEXT REFERENCES galleries(id) ON DELETE CASCADE,
+          title TEXT NOT NULL, details TEXT NOT NULL, admin_path TEXT NOT NULL, occurred_at INTEGER NOT NULL,
+          expiry_at INTEGER, volume_key TEXT, storage_generation INTEGER
+        );
+        CREATE TABLE notification_deliveries (
+          id INTEGER PRIMARY KEY, event_key TEXT NOT NULL REFERENCES notification_events(event_key) ON DELETE CASCADE,
+          recipient TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued'
+            CHECK(status IN ('queued','sending','sent','failed','skipped','uncertain','simulated')),
+          attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER NOT NULL,
+          lease_until INTEGER, lease_id TEXT, last_result TEXT, updated_at INTEGER NOT NULL,
+          UNIQUE(event_key, recipient)
+        );
+        CREATE INDEX notification_deliveries_due ON notification_deliveries(status,next_attempt_at,id);
+        CREATE TABLE notification_storage_state (
+          volume_key TEXT PRIMARY KEY, low INTEGER NOT NULL CHECK(low IN (0,1)), generation INTEGER NOT NULL
+        );
+        CREATE TABLE notification_runtime (
+          id INTEGER PRIMARY KEY CHECK(id=1), next_send_at INTEGER NOT NULL
+        );
+      `);
+      db.prepare("INSERT INTO gallery_schema (version, name, applied_at) VALUES (11, 'parallax_internal_notifications_v11', ?)").run(Date.now());
+    }
+
     db.exec("COMMIT;");
   } catch (err) {
     try {
