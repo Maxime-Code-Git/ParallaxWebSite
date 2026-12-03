@@ -385,8 +385,6 @@ function GalleryContent({ data }: { data: LoaderData }) {
             className={styles.heroCoverBg}
           />
         )}
-        <div className={styles.heroOverlay} />
-
         <div className={styles.heroContent}>
           <div className={styles.heroBadge}>
             {gallery.location || (isEn ? "Private Gallery" : "Galerie privée")}
