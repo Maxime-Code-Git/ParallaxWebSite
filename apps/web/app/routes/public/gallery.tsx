@@ -499,7 +499,7 @@ function GalleryContent({ data }: { data: LoaderData }) {
           <p>{isEn ? "Select your favourite images by clicking the heart. You can then view and download your selection." : "Sélectionnez vos images préférées en cliquant sur le cœur. Vous pourrez ensuite retrouver et télécharger votre sélection."}</p>
           <div className={styles.actionButtons}>
             <button type="button" className={styles.btnDownload} aria-pressed={showFavorites} onClick={viewFavorites} disabled={favoritesLoading}>
-              {showFavorites ? (isEn ? "All photos" : "Toutes les photos") : (isEn ? "View my favourites" : "Voir mes favoris")} ({favorites.length})
+              {showFavorites ? (isEn ? "All photos" : "Toutes les photos") : (isEn ? "View my favourites" : "Voir mes favoris") + " (" + favorites.length + ")"}
             </button>
             {favorites.length > 0 && <button type="button" className={styles.btnDownload} disabled={preparingDownload} onClick={downloadFavorites}>{isEn ? "Download favourites (ZIP)" : "Télécharger mes favoris (ZIP)"}</button>}
           </div>

@@ -197,7 +197,7 @@ function downloadGallery(request: Request, gallery: Awaited<ReturnType<typeof re
   const usedNames = new Set<string>();
 
   for (const item of mediaItems) {
-    const folder = item.media_type === "photo" ? "Photos" : "Videos";
+    const folder = typeParam === "favorites" ? "Favorites" : item.media_type === "photo" ? "Photos" : "Videos";
     const rawBase = path.basename(item.original_filename || "media");
     let safeBase = rawBase.replace(/[\0\r\n/\\]/g, "_").trim();
     if (!safeBase) safeBase = "media";

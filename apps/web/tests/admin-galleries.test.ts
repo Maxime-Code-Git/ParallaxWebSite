@@ -184,7 +184,8 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
     const zip = await zipLoader(createRouteArgs(new Request("http://127.0.0.1:3000" + href, { headers: { Cookie: auth.sessionCookie } }), params));
     expect(zip.status).toBe(200);
     const contents = Buffer.from(await zip.arrayBuffer()).toString("utf8");
-    expect(contents).toContain("Photos/selected.jpg");
+    expect(contents).toContain("Favorites/selected.jpg");
+    expect(contents).not.toContain("Photos/selected.jpg");
     for (const name of ["not-selected", "removed.jpg", "foreign.jpg", "film.mp4"]) expect(contents).not.toContain(name);
   });
 
@@ -237,6 +238,13 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
     authorizeGroupGallery(group, second.gallery.id, true);
     moveGroupGallery(group, second.gallery.id, -1);
     expect(getGroupMembers(group, true).map(item => item.id)).toEqual([second.gallery.id, first.gallery.id]);
+    const independent = createGallery({ title: "Independent", clientName: "Client", projectDate: "2026-11-03" }).gallery;
+    const adminList = await listLoader(createRouteArgs(new Request("http://127.0.0.1:3000/admin/galleries", { headers: { Cookie: adminCookie } })));
+    const listing = await adminList.json();
+    expect(listing.groups).toContainEqual({ id: group, name: "Client", memberIds: [second.gallery.id, first.gallery.id] });
+    expect(listing.groups.flatMap((item: { memberIds: string[] }) => item.memberIds)).not.toContain(independent.id);
+    expect(listing.galleries).toContainEqual(expect.objectContaining({ id: independent.id }));
+
     getGalleryDb().prepare("UPDATE galleries SET expires_at=? WHERE id=?").run(Date.now() - 1, first.gallery.id);
     await expect(requireGalleryAccess(request, first.gallery.public_id, undefined, true)).rejects.toMatchObject({ status: 401 });
     detachGallery(group, second.gallery.id);

@@ -246,11 +246,17 @@ test.describe("Gallery Browser Upload E2E Scenarios", () => {
     const groupId = new URL(page.url()).searchParams.get("group")!;
     await page.getByLabel("Galerie à rattacher").selectOption(galleryId);
     await page.getByRole("button", { name: "Rattacher", exact: true }).click();
-    await page.getByRole("button", { name: "Autoriser l'accès groupe" }).click();
+    await page.getByRole("switch", { name: "Accès groupe " + galleryTitle }).click();
     await expect(page.getByText(/Accès groupe autorisé/)).toBeVisible();
-    await page.getByRole("button", { name: "Activer le code de groupe" }).click();
+    await page.getByRole("switch", { name: "Code de groupe" }).click();
     await expect(page.locator("code")).toContainText("PARALLAX-GROUPE-");
     const groupCode = (await page.locator("code").textContent())!.trim();
+
+    await page.goto("/admin/galleries");
+    const parentGroup = page.getByRole("region", { name: "Groupe " + galleryTitle });
+    await expect(parentGroup.getByRole("heading", { name: galleryTitle, exact: true })).toBeVisible();
+    await expect(parentGroup.getByRole("link", { name: "Paramètres du groupe" })).toHaveAttribute("href", "/admin/gallery-groups?group=" + groupId);
+    await expect(page.getByRole("heading", { name: galleryTitle, exact: true })).toHaveCount(1);
 
     // 17. Connect to client gallery with its unique code
     await page.goto("/fr/espace-client");
@@ -266,6 +272,10 @@ test.describe("Gallery Browser Upload E2E Scenarios", () => {
     await expect(page.getByRole("button", { name: "Voir mes favoris (1)" })).toBeVisible();
     await page.reload();
     await expect(page.getByRole("button", { name: "Voir mes favoris (1)" })).toBeVisible();
+    await page.getByRole("button", { name: "Voir mes favoris (1)" }).click();
+    await expect(page.locator('[class*="photoCard"]')).toHaveCount(1);
+    await page.getByRole("button", { name: "Toutes les photos", exact: true }).click();
+    await expect(page.locator('[class*="photoCard"]')).toHaveCount(6);
     await page.getByRole("button", { name: "Voir mes favoris (1)" }).click();
     await expect(page.locator('[class*="photoCard"]')).toHaveCount(1);
     const download = page.waitForEvent("download", { timeout: 30000 });
@@ -293,7 +303,7 @@ test.describe("Gallery Browser Upload E2E Scenarios", () => {
     await expect(page).toHaveURL(new RegExp("/fr/galerie/" + publicId));
     await expect(page.getByRole("link", { name: "Retour aux galeries" })).toBeVisible();
     await page.goto("/admin/gallery-groups?group=" + groupId);
-    await page.getByRole("button", { name: "Révoquer le code" }).click();
+    await page.getByRole("switch", { name: "Code de groupe" }).click();
     await expect(page.getByText("Aucun code actif.")).toBeVisible();
     expect((await page.request.get("/api/gallery/" + publicId + "/photos")).status()).toBe(401);
 
