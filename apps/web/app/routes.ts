@@ -44,6 +44,7 @@ export default [
   // Administration
   route("admin", "routes/admin/login.tsx"),
   route("admin/dashboard", "routes/admin/dashboard.tsx"),
+  route("admin/statistics", "routes/admin/statistics.tsx"),
   route("admin/home", "routes/admin/home.tsx"),
   route("admin/services", "routes/admin/services.tsx"),
   route("admin/studio", "routes/admin/studio.tsx"),
@@ -68,6 +69,7 @@ export default [
 
   // Privacy Preferences API
   route("api/privacy/preferences", "routes/api/privacy-preferences.ts"),
+  route("api/statistics/view", "routes/api/public-page-view.ts"),
 
   // Client Area Login FR/EN
   route("fr/espace-client", "routes/public/client-login.tsx", { id: "fr-client-login" }),

@@ -422,6 +422,14 @@ export function openGalleryDb(dbPath: string): DatabaseSync {
       db.prepare("INSERT INTO gallery_schema (version, name, applied_at) VALUES (8, 'parallax_gallery_v8', ?)").run(Date.now());
     }
 
+    if (!db.prepare("SELECT version FROM gallery_schema WHERE version = 9").get()) {
+      db.exec(`CREATE TABLE public_page_views (
+        day TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT '', views INTEGER NOT NULL CHECK(views >= 0),
+        PRIMARY KEY(day, project_id)
+      );`);
+      db.prepare("INSERT INTO gallery_schema (version, name, applied_at) VALUES (9, 'parallax_public_statistics_v9', ?)").run(Date.now());
+    }
+
     db.exec("COMMIT;");
   } catch (err) {
     try {

@@ -33,3 +33,9 @@ jobs:
         run: npm run build
         env:
           NODE_ENV: production
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Browser regression tests
+        run: npm run test:e2e
