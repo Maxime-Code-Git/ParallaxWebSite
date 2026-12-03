@@ -500,3 +500,8 @@
     height: 40px;
   }
 }
+
+.monthlyOffer { margin-top: 36px; border-top: 1px solid var(--px-line); padding-top: 28px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 28px; }
+.monthlyOffer > div { flex: 1 1 420px; min-width: 0; }
+.monthlyOffer p { color: var(--px-text-2); line-height: 1.6; margin-bottom: 0; }
+.monthlyOffer a { flex-shrink: 0; }

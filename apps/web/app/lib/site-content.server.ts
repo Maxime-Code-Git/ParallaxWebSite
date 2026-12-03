@@ -80,6 +80,7 @@ import {
   validateSiteContent,
   validateStudiosContent,
   validateServicesContent,
+  validateMonthlyContent,
 } from "@parallax/shared";
 
 export {
@@ -142,11 +143,23 @@ export function getRawSiteContent(): { content: SiteContent; isCorrupted: boolea
         projectTypes.push(structuredClone(serviceType));
       }
     }
-    if (rawVersion === 1 || rawVersion === 2) {
+    // Repair the known editorial typo without replacing any custom wording.
+    let corrected = false;
+    for (const field of [validated.home.hero.title, validated.home.hero.subtitle, validated.home.duo.text]) {
+      if (field.fr === "Studio de creation visuelle basé à Bruxelles") {
+        field.fr = "Studio de création visuelle basé à Bruxelles";
+        corrected = true;
+      }
+    }
+    if (corrected) {
+      validated.revision = crypto.randomBytes(16).toString("hex");
+      validated.updatedAt = new Date().toISOString();
+    }
+    if (rawVersion === 1 || rawVersion === 2 || corrected) {
       try {
         atomicWriteJson(filePath, validated);
       } catch (writeErr) {
-        console.warn("Notice: Impossible d'écrire la migration V3 sur le disque:", writeErr);
+        console.warn("Notice: Impossible d'écrire la migration du contenu sur le disque:", writeErr);
       }
     }
     return { content: validated, isCorrupted: false };
@@ -623,6 +636,17 @@ export function saveServicesContent(services: unknown, previousRevision: string)
     services: validateServicesContent(services),
   };
   atomicWriteJson(getSiteContentFilePath(), validateSiteContent(next));
+  return revision;
+}
+
+export function saveMonthlyContent(monthlyContent: unknown, previousRevision: string): string {
+  const current = getRawSiteContent();
+  if (current.isCorrupted) throw new CorruptedContentError();
+  if (current.content.revision !== previousRevision) throw new RevisionConflictError(undefined, current.content.revision);
+  const revision = crypto.randomBytes(16).toString("hex");
+  atomicWriteJson(getSiteContentFilePath(), validateSiteContent({
+    ...current.content, revision, updatedAt: new Date().toISOString(), monthlyContent: validateMonthlyContent(monthlyContent),
+  }));
   return revision;
 }
 

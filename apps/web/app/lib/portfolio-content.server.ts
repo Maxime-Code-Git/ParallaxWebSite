@@ -348,6 +348,39 @@ export function createDefaultPortfolioContent(): PortfolioContent {
  * Loads the raw portfolio content JSON file or initializes default.
  * Idempotently migrates Schema V1 to V2 with backup and validation.
  */
+function repairPortfolioEditorialContent(content: PortfolioContent, filePath: string): PortfolioContent {
+  let changed = false;
+  const repairSports = (category: PortfolioCategoryItem) => {
+    if (category.slugFr !== "sports" && category.slugEn !== "sports" && category.title.fr.toLowerCase() !== "sports") return;
+    if (category.entrySummary?.fr === "Présentation succincte pour la vue d'ensemble.") {
+      category.entrySummary.fr = "Des images qui capturent l'intensité, le mouvement et les émotions du sport.";
+      changed = true;
+    }
+    if (category.entrySummary?.en === "Brief presentation for the portfolio overview.") {
+      category.entrySummary.en = "Images that capture the intensity, movement and emotion of sport.";
+      changed = true;
+    }
+  };
+  content.categories.forEach(repairSports);
+  for (const project of content.projects) {
+    if (!/\bwoluwe\b/i.test(`${project.slugFr} ${project.slugEn} ${project.title.fr} ${project.title.en}`)) continue;
+    const fields = [project.summary, project.coverAlt, project.seo.description, ...project.description.map(block => block.text), ...Object.values(project.galleryAlt || {})];
+    for (const field of fields) {
+      if (field.fr.includes("Entré du magasin")) {
+        field.fr = field.fr.replaceAll("Entré du magasin", "Entrée du magasin");
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    content.revision = crypto.randomBytes(16).toString("hex");
+    content.updatedAt = new Date().toISOString();
+    try { atomicWriteJson(filePath, content); }
+    catch (error) { console.warn("Impossible d’enregistrer la correction éditoriale du portfolio :", error); }
+  }
+  return content;
+}
+
 export function getRawPortfolioContent(customPath?: string): {
   content: PortfolioContent;
   fileExists: boolean;
@@ -392,7 +425,7 @@ export function getRawPortfolioContent(customPath?: string): {
       const details = result.error.errors.map((e) => `${e.path.join(".")}: ${e.message}`).join(", ");
       throw new ValidationError(`Contenu portfolio non conforme au schéma : ${details}`);
     }
-    return { content: result.data, fileExists: true };
+    return { content: repairPortfolioEditorialContent(result.data, filePath), fileExists: true };
   }
 
   // Check if migration is needed from Schema V1 or unversioned V1 content
@@ -414,7 +447,7 @@ export function getRawPortfolioContent(customPath?: string): {
 
     // Atomically persist the migrated V2 content to disk with backup rotation only after full validation
     atomicWriteJson(filePath, valResult.data);
-    return { content: valResult.data, fileExists: true };
+    return { content: repairPortfolioEditorialContent(valResult.data, filePath), fileExists: true };
   }
 
   const result = portfolioContentSchema.safeParse(parsed);
@@ -423,7 +456,7 @@ export function getRawPortfolioContent(customPath?: string): {
     throw new ValidationError(`Contenu portfolio non conforme au schéma : ${details}`);
   }
 
-  return { content: result.data, fileExists: true };
+  return { content: repairPortfolioEditorialContent(result.data, filePath), fileExists: true };
 }
 
 /**

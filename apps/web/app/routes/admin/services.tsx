@@ -178,6 +178,7 @@ export default function AdminServicesPage() {
       </header>
 
       <main className={styles.mainContent}>
+        <p className={styles.sectionSubtitle}><Link to="/admin/monthly-content">Gérer les offres de création de contenu mensuelle</Link></p>
         {isCorrupted && <p role="alert" className={styles.alertError}>Le fichier de contenu est illisible. L’enregistrement est désactivé.</p>}
         {result && "error" in result && <p role="alert" className={styles.alertError}>{result.error}</p>}
         {result && "saved" in result && <p role="status" className={styles.alertSuccess}>Textes enregistrés.</p>}

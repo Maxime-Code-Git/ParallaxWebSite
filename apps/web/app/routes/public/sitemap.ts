@@ -1,4 +1,5 @@
 import type { LoaderFunctionArgs } from "react-router";
+import { monthlyPaths } from "../../lib/monthly-content";
 import { services } from "../../lib/service-content";
 import { ENV } from "../../lib/env.server";
 import { getSiteContent, getPublicLegalDocument } from "../../lib/site-content.server";
@@ -75,6 +76,8 @@ export async function loader(_args?: LoaderFunctionArgs) {
   addBilingualPair("/fr", "/en", siteLastmod, "1.0", "weekly");
   addBilingualPair("/fr/studio", "/en/studio", siteLastmod, "0.8", "monthly");
   addBilingualPair("/fr/contact", "/en/contact", siteLastmod, "0.8", "monthly");
+
+  addBilingualPair(monthlyPaths.fr, monthlyPaths.en, siteLastmod, "0.8", "monthly");
 
   for (const { paths } of Object.values(services)) {
     addBilingualPair(paths.fr, paths.en);

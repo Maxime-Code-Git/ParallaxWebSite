@@ -78,16 +78,13 @@ interface DashboardModule {
 }
 
 const MODULES: DashboardModule[] = [
-  { id: "notifications", title: "Notifications", description: "Alertes internes, destinataires et historique des envois.", status: "Actif", isActive: true, href: "/admin/notifications" },
-  { id: "gallery-groups", title: "Groupes clients", description: "Regrouper des galeries et gérer leurs codes d’accès.", status: "Actif", isActive: true, href: "/admin/gallery-groups" },
-  { id: "statistics", title: "Statistiques du site", description: "Consultations publiques et projets les plus consultés sur 7, 30 ou 90 jours.", status: "Actif", isActive: true, href: "/admin/statistics" },
   {
-    id: "home",
-    title: "Accueil",
-    description: "Gestion des accroches, showreel, duo, savoir-faire, contact et bloc SEMPRA.",
+    id: "galleries",
+    title: "Galeries clients",
+    description: "Création des galeries privées, codes uniques et gestion des accès clients.",
     status: "Actif",
     isActive: true,
-    href: "/admin/home",
+    href: "/admin/galleries",
   },
   {
     id: "portfolio",
@@ -97,6 +94,17 @@ const MODULES: DashboardModule[] = [
     isActive: true,
     href: "/admin/portfolio",
   },
+  { id: "gallery-groups", title: "Groupes clients", description: "Regrouper des galeries et gérer leurs codes d’accès.", status: "Actif", isActive: true, href: "/admin/gallery-groups" },
+  { id: "statistics", title: "Statistiques du site", description: "Consultations publiques et projets les plus consultés sur 7, 30 ou 90 jours.", status: "Actif", isActive: true, href: "/admin/statistics" },
+  { id: "notifications", title: "Notifications", description: "Alertes internes, destinataires et historique des envois.", status: "Actif", isActive: true, href: "/admin/notifications" },
+  {
+    id: "home",
+    title: "Accueil",
+    description: "Gestion des accroches, showreel, duo, savoir-faire, contact et bloc SEMPRA.",
+    status: "Actif",
+    isActive: true,
+    href: "/admin/home",
+  },
   {
     id: "services",
     title: "Services photo et vidéo",
@@ -104,6 +112,15 @@ const MODULES: DashboardModule[] = [
     status: "Actif",
     isActive: true,
     href: "/admin/services",
+  },
+  { id: "monthly-content", title: "Offres mensuelles", description: "Formules de production, gestion des publications, tarifs et textes FR/EN.", status: "Actif", isActive: true, href: "/admin/monthly-content" },
+  {
+    id: "contact",
+    title: "Contact",
+    description: "Coordonnées professionnelles, formulaire, types de projet et statut SMTP.",
+    status: "Actif",
+    isActive: true,
+    href: "/admin/contact",
   },
   {
     id: "studio",
@@ -114,20 +131,12 @@ const MODULES: DashboardModule[] = [
     href: "/admin/studio",
   },
   {
-    id: "studios",
-    title: "Passerelle StudioLM",
-    description: "Photographies d'arrière-plan et cadrages des panneaux SEMPRA et Parallax (/studios).",
+    id: "retention",
+    title: "Conservation et suppression",
+    description: "Cycle de conservation, prévision des purges, exports privés et suppression sécurisée des galeries.",
     status: "Actif",
     isActive: true,
-    href: "/admin/studios",
-  },
-  {
-    id: "contact",
-    title: "Contact",
-    description: "Coordonnées professionnelles, formulaire, types de projet et statut SMTP.",
-    status: "Actif",
-    isActive: true,
-    href: "/admin/contact",
+    href: "/admin/data-retention",
   },
   {
     id: "company",
@@ -138,28 +147,20 @@ const MODULES: DashboardModule[] = [
     href: "/admin/company",
   },
   {
-    id: "galleries",
-    title: "Galeries clients",
-    description: "Création des galeries privées, codes uniques et gestion des accès clients.",
-    status: "Actif",
-    isActive: true,
-    href: "/admin/galleries",
-  },
-  {
-    id: "retention",
-    title: "Conservation et suppression",
-    description: "Cycle de conservation, prévision des purges, exports privés et suppression sécurisée des galeries.",
-    status: "Actif",
-    isActive: true,
-    href: "/admin/data-retention",
-  },
-  {
     id: "legal",
     title: "Pages légales et cookies",
     description: "Édition bilingue FR/EN, mentions légales, confidentialité, CGV et inventaire des traceurs.",
     status: "Actif",
     isActive: true,
     href: "/admin/legal",
+  },
+  {
+    id: "studios",
+    title: "Passerelle StudioLM",
+    description: "Photographies d'arrière-plan et cadrages des panneaux SEMPRA et Parallax (/studios).",
+    status: "Actif",
+    isActive: true,
+    href: "/admin/studios",
   },
 ];
 

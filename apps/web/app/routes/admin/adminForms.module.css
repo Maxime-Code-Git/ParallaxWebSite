@@ -986,3 +986,7 @@
   width: 100%;
   min-width: 0;
 }
+
+.monthlyPlan { border: 1px solid var(--px-line); border-radius: 12px; padding: 16px; margin: 14px 0; }
+.monthlyPlan > summary { cursor: pointer; margin: 0; }
+.monthlyPlan[open] > summary { margin-bottom: 18px; }

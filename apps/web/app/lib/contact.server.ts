@@ -13,6 +13,7 @@ import {
   failContactClaim,
   type ContactClaimAcquireResult,
 } from "./rate-limit.server";
+import { getPublicPortfolioContent } from "./portfolio-content.server";
 import { getServicesContent } from "./service-content";
 import { getSiteContent, getPublicLegalDocument } from "./site-content.server";
 import {
@@ -47,6 +48,8 @@ export interface ContactLoaderData {
   };
   token: string;
   prefillType: string;
+  prefillMessage?: string;
+  projectRef?: string;
   flashSuccess: boolean;
   flashSuccessId?: string | null;
   smtpAvailable: boolean;
@@ -398,6 +401,22 @@ export async function handleContactLoader(args: LoaderFunctionArgs, forcedLang?:
   const typeParam = url.searchParams.get("type")?.trim() ?? "";
   const isValidType = content.contactPage.form.projectTypes.some((pt) => pt.id === typeParam && pt.enabled);
   const prefillType = isValidType ? typeParam : "";
+  // Only reference a published project. Ignore an unknown or private project and keep contact available.
+  const projectId = url.searchParams.get("project");
+  let prefillMessage = "";
+  let projectRef: string | undefined;
+  if (!hasFlash && projectId && /^[0-9a-f-]{36}$/i.test(projectId)) {
+    try {
+      const project = getPublicPortfolioContent().publicProjects.find(item => item.id === projectId);
+      if (project) {
+        projectRef = project.id;
+        prefillMessage = lang === "fr"
+          ? `Bonjour, je suis intéressé(e) par un projet similaire à « ${project.title.fr} ».\n\n`
+          : `Hello, I'm interested in a project similar to “${project.title.en}”.\n\n`;
+      }
+    } catch { /* The contact form remains usable if the portfolio is unavailable. */ }
+  }
+
 
   const headers = new Headers({
     "Cache-Control": "no-store",
@@ -426,6 +445,8 @@ export async function handleContactLoader(args: LoaderFunctionArgs, forcedLang?:
       },
       token,
       prefillType,
+      prefillMessage,
+      projectRef,
       flashSuccess: hasFlash,
       flashSuccessId: flashId ?? null,
       smtpAvailable,

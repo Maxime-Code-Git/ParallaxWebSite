@@ -188,24 +188,30 @@ describe("Admin UI Components", () => {
       expect(screen.getByRole("button", { name: /Se deconnecter/i })).toBeInTheDocument();
 
       const expectedModules = [
-        "Statistiques du site",
+        "Galeries clients",
+        "Projets et portfolio",
         "Groupes clients",
+        "Statistiques du site",
         "Notifications",
         "Accueil",
-        "Projets et portfolio",
         "Services photo et vidéo",
-        "Studio",
-        "Passerelle StudioLM",
+        "Offres mensuelles",
         "Contact",
-        "Paramètres de l'entreprise",
-        "Galeries clients",
+        "Studio",
         "Conservation et suppression",
+        "Paramètres de l'entreprise",
         "Pages légales et cookies",
+        "Passerelle StudioLM",
       ];
 
       for (const modTitle of expectedModules) {
         expect(screen.getByRole("heading", { level: 3, name: modTitle })).toBeInTheDocument();
       }
+
+      const orderedModules = screen.getAllByRole("heading", { level: 3 })
+        .map(heading => heading.textContent ?? "")
+        .filter(name => expectedModules.includes(name));
+      expect(orderedModules).toEqual(expectedModules);
 
       const activeBadges = screen.getAllByText("Actif");
       expect(activeBadges.length).toBe(expectedModules.length);

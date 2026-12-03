@@ -84,7 +84,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
 }
 
 export default function ContactPage() {
-  const { lang, content, token, prefillType, flashSuccess, flashSuccessId, smtpAvailable, isPrivacyPolicyPublished, serviceArea } =
+  const { lang, content, token, prefillType, prefillMessage, projectRef, flashSuccess, flashSuccessId, smtpAvailable, isPrivacyPolicyPublished, serviceArea } =
     useLoaderData<ContactLoaderData>();
   const actionData = useActionData<ContactActionResult>();
   const navigation = useNavigation();
@@ -143,7 +143,7 @@ export default function ContactPage() {
 
   return (
     <div className={styles.container}>
-      <Header common={content.common} lang={lang} currentRoute="contact" />
+      <Header common={content.common} lang={lang} currentRoute="contact" alternateUrls={projectRef ? { fr: `/fr/contact?project=${encodeURIComponent(projectRef)}`, en: `/en/contact?project=${encodeURIComponent(projectRef)}` } : undefined} />
 
       {/* Hero Section */}
       <section className={styles.heroSection}>
@@ -378,7 +378,8 @@ export default function ContactPage() {
                   rows={6}
                   maxLength={5000}
                   placeholder={formContent.messagePlaceholder[lang]}
-                  defaultValue={values?.message ?? ""}
+                  key={`${lang}:${projectRef ?? ""}`}
+                  defaultValue={values?.message ?? prefillMessage ?? ""}
                   className={`${styles.textarea} ${fieldErrors?.message ? styles.textareaError : ""}`}
                   aria-invalid={fieldErrors?.message ? "true" : undefined}
                   aria-describedby={fieldErrors?.message ? "c-msg-error" : undefined}

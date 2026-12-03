@@ -11,6 +11,7 @@ import { VideoModal } from "../../components/public/VideoModal";
 import { ResponsiveSiteImage } from "../../components/public/ResponsiveSiteImage";
 import { getHomeActivityLinks, getHomePortfolioDestinations } from "../../lib/home-activity-links.server";
 import { getParallaxSocialProfiles } from "../../lib/social-profiles";
+import { getMonthlyContent, monthlyPaths } from "../../lib/monthly-content";
 import { getServicesContent, services } from "../../lib/service-content";
 import { ENV } from "../../lib/env.server";
 import {
@@ -28,6 +29,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   const siteContent = getSiteContent();
   const serviceContent = getServicesContent(siteContent);
+  const monthlyContent = getMonthlyContent(siteContent);
   const home = cleanHomeContent(siteContent.home);
   const { photoItems, videoItems, ...savoirFaire } = home.savoirFaire;
   const portfolio = photoItems.some((item) => item.destination) || videoItems.some((item) => item.destination)
@@ -37,6 +39,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
   return {
     lang,
     serviceArea: serviceContent.area[lang],
+    monthly: { title: monthlyContent.title[lang], intro: monthlyContent.intro[lang], link: monthlyContent.linkLabel[lang] },
     serviceLabels: { photo: serviceContent.photo.linkLabel[lang], video: serviceContent.video.linkLabel[lang] },
     common: cleanCommonContent(siteContent.common),
     home: {
@@ -107,7 +110,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
 }
 
 export default function HomePage() {
-  const { lang, common, home, media, socials, serviceArea, serviceLabels } = useLoaderData<typeof loader>();
+  const { lang, common, home, media, socials, serviceArea, serviceLabels, monthly } = useLoaderData<typeof loader>();
   const [showreelOpen, setShowreelOpen] = useState(false);
 
   return (
@@ -214,6 +217,10 @@ export default function HomePage() {
               </Link>
             </div>
           ))}
+        </div>
+        <div className={styles.monthlyOffer}>
+          <div><h3 className={styles.categoryTitle}>{monthly.title}</h3><p>{monthly.intro}</p></div>
+          <Link to={monthlyPaths[lang]} className={styles.serviceLink}>{monthly.link}</Link>
         </div>
       </section>
 
