@@ -16,17 +16,17 @@ function resolveSources() {
   const candidates: { label: string; path: string; media: boolean }[] = [];
   let partial = false;
   const mediaPaths = [["Médias du site", "SITE_MEDIA_PATH"], ["Portfolio", "PORTFOLIO_MEDIA_PATH"], ["Galeries clients", "GALLERY_MEDIA_PATH"], ["Imports galeries", "GALLERY_IMPORT_PATH"]] as const;
-  const dataPaths = ["SITE_CONTENT_PATH", "PORTFOLIO_CONTENT_PATH", "GALLERY_DB_PATH", "RATE_LIMIT_DB_PATH"] as const;
+  const dataPaths = [["Contenu du site", "SITE_CONTENT_PATH"], ["Contenu du portfolio", "PORTFOLIO_CONTENT_PATH"], ["Base de données des galeries", "GALLERY_DB_PATH"], ["Base de limitation des requêtes", "RATE_LIMIT_DB_PATH"]] as const;
   for (const [label, key] of mediaPaths) {
     try { candidates.push({ label, path: fs.realpathSync(ENV[key]), media: true }); }
     catch { partial = true; }
   }
-  for (const key of dataPaths) {
+  for (const [label, key] of dataPaths) {
     try {
       const file = ENV[key];
       const files = [file, file + "-wal", file + "-shm", ...getBackups(file).map(name => path.join(path.dirname(file), name))];
       for (const candidate of files) {
-        if (fs.existsSync(candidate)) candidates.push({ label: "", path: fs.realpathSync(candidate), media: false });
+        if (fs.existsSync(candidate)) candidates.push({ label, path: fs.realpathSync(candidate), media: false });
       }
     } catch { partial = true; }
   }
@@ -38,11 +38,14 @@ async function measure(sources: ReturnType<typeof resolveSources>): Promise<Stor
   const uniquePaths = [...new Set(sources.candidates.map(item => item.path))].sort((a, b) => a.length - b.length);
   const roots = uniquePaths.filter((item, index) => !uniquePaths.slice(0, index).some(parent => item.startsWith(parent + path.sep)));
   let partial = sources.partial;
-  for (const item of sources.candidates.filter(item => item.media)) {
+  for (const item of sources.candidates) {
     try {
       const device = fs.statSync(item.path).dev;
       const previous = volumes.get(device);
-      if (previous) { previous.labels.push(item.label); continue; }
+      if (previous) {
+        if (!previous.labels.includes(item.label)) previous.labels.push(item.label);
+        continue;
+      }
       const stat = fs.statfsSync(item.path);
       const total = stat.bsize * stat.blocks;
       const free = stat.bsize * stat.bavail;
