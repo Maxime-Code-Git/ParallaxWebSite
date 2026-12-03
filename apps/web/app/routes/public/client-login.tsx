@@ -179,7 +179,9 @@ export async function action({ request }: ActionFunctionArgs) {
     );
   }
 
-  const targetPath = lang === "fr" ? `/fr/galerie/${authResult.publicId}` : `/en/gallery/${authResult.publicId}`;
+  const targetPath = authResult.group
+    ? (lang === "fr" ? `/fr/groupe/${authResult.publicId}` : `/en/group/${authResult.publicId}`)
+    : (lang === "fr" ? `/fr/galerie/${authResult.publicId}` : `/en/gallery/${authResult.publicId}`);
   return redirect(targetPath, {
     status: 303,
     headers: {

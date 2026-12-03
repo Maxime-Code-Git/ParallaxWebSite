@@ -1,4 +1,6 @@
-import type { LoaderFunctionArgs } from "react-router";
+import { selectedPhotos } from "../../lib/gallery-client-tools.server";
+import { readStrictFormUrlEncoded, validateOrigin } from "../../lib/security.server";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import {
   requireGalleryAccess,
   GALLERY_PRIVATE_HEADERS,
@@ -69,4 +71,19 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       headers: GALLERY_PRIVATE_HEADERS,
     }
   );
+}
+
+export async function action({ request, params }: ActionFunctionArgs) {
+  if (request.method !== "POST" || !validateOrigin(request)) return new Response(null, { status: 403, headers: GALLERY_PRIVATE_HEADERS });
+  if (!params.publicId) return new Response(null, { status: 400, headers: GALLERY_PRIVATE_HEADERS });
+  const { gallery } = await requireGalleryAccess(request, params.publicId, undefined, true);
+  try {
+    const ids = (await readStrictFormUrlEncoded(request, 900_000, ["ids"])).get("ids") || "";
+    const photos = ids ? selectedPhotos(gallery.id, ids).map(m => ({
+      id: m.id, originalFilename: m.original_filename, width: m.width, height: m.height, variants: parsePreviewVariants(m.preview_data),
+    })) : [];
+    return Response.json({ photos }, { headers: GALLERY_PRIVATE_HEADERS });
+  } catch {
+    return new Response(null, { status: 400, headers: GALLERY_PRIVATE_HEADERS });
+  }
 }

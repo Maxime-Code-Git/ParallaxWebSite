@@ -430,6 +430,46 @@ export function openGalleryDb(dbPath: string): DatabaseSync {
       db.prepare("INSERT INTO gallery_schema (version, name, applied_at) VALUES (9, 'parallax_public_statistics_v9', ?)").run(Date.now());
     }
 
+    if (!db.prepare("SELECT version FROM gallery_schema WHERE version = 10").get()) {
+      db.exec(`
+        CREATE TABLE gallery_groups (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, code_hash TEXT UNIQUE,
+          code_encrypted TEXT, code_generation TEXT
+        );
+        CREATE TABLE gallery_group_members (
+          gallery_id TEXT PRIMARY KEY REFERENCES galleries(id) ON DELETE CASCADE,
+          group_id TEXT NOT NULL REFERENCES gallery_groups(id) ON DELETE CASCADE,
+          authorized INTEGER NOT NULL DEFAULT 0 CHECK(authorized IN (0,1)),
+          sort_order INTEGER NOT NULL
+        );
+        CREATE INDEX gallery_group_members_group ON gallery_group_members(group_id, sort_order);
+        CREATE TABLE gallery_download_selections (
+          id TEXT PRIMARY KEY, gallery_id TEXT NOT NULL REFERENCES galleries(id) ON DELETE CASCADE,
+          session_key TEXT NOT NULL, photo_ids TEXT NOT NULL, expires_at INTEGER NOT NULL
+        );
+        CREATE INDEX gallery_download_selections_expiry ON gallery_download_selections(expires_at);
+        CREATE TABLE gallery_review_settings (
+          gallery_id TEXT PRIMARY KEY REFERENCES galleries(id) ON DELETE CASCADE,
+          enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1))
+        );
+        CREATE TABLE gallery_review_targets (
+          gallery_id TEXT NOT NULL REFERENCES galleries(id) ON DELETE CASCADE,
+          target_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('photo','video','social')),
+          title TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+          revision INTEGER NOT NULL DEFAULT 1,
+          PRIMARY KEY(gallery_id, kind, target_id)
+        );
+        CREATE TABLE gallery_review_events (
+          id INTEGER PRIMARY KEY, gallery_id TEXT NOT NULL, kind TEXT NOT NULL, target_id TEXT NOT NULL,
+          revision INTEGER NOT NULL, decision TEXT NOT NULL CHECK(decision IN ('approved','changes')),
+          comment TEXT NOT NULL DEFAULT '', timecode TEXT NOT NULL DEFAULT '', occurred_at INTEGER NOT NULL,
+          FOREIGN KEY(gallery_id, kind, target_id) REFERENCES gallery_review_targets(gallery_id, kind, target_id) ON DELETE CASCADE,
+          UNIQUE(gallery_id, kind, target_id, revision)
+        );
+      `);
+      db.prepare("INSERT INTO gallery_schema (version, name, applied_at) VALUES (10, 'parallax_gallery_client_tools_v10', ?)").run(Date.now());
+    }
+
     db.exec("COMMIT;");
   } catch (err) {
     try {

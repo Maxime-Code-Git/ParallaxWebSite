@@ -14,7 +14,7 @@ import { loader as previewLoader } from "../app/routes/admin/galleries-preview";
 import { action as posterAction } from "../app/routes/api/admin-gallery-media-poster";
 import { loader as clientMediaLoader } from "../app/routes/api/gallery-media";
 import { loader as originalLoader } from "../app/routes/api/gallery-download-original";
-import { loader as zipLoader } from "../app/routes/api/gallery-download";
+import { loader as zipLoader, action as favoritesDownload } from "../app/routes/api/gallery-download";
 import { loader as activityLoader } from "../app/routes/admin/galleries-statistics";
 import { loader as clientGalleryLoader } from "../app/routes/public/gallery";
 import { action as socialAction, loader as socialAdminLoader } from "../app/routes/admin/galleries-social";
@@ -48,6 +48,12 @@ import { loader as publicStatisticsLoader } from "../app/routes/admin/statistics
 import { createDefaultPortfolioContent, getPublicPortfolioContent } from "../app/lib/portfolio-content.server";
 import { getPortfolioProjectUrl } from "../app/lib/localized-urls";
 import { getPublicStatistics, recordPublicPageView } from "../app/lib/public-statistics.server";
+import { configureReview, getAdminReviews, getClientReviews, setReviewEnabled } from "../app/lib/gallery-client-tools.server";
+import { attachGallery, authorizeGroupGallery, createGroup, deleteGroup, detachGallery, getGroupMembers, moveGroupGallery, setGroupCode } from "../app/lib/gallery-groups.server";
+import { generateGalleryCode, hashGalleryCode, encryptGalleryCode, getGallerySession, galleryReviewToken, requireGalleryGroupAccess } from "../app/lib/gallery-auth.server";
+import { action as reviewAction } from "../app/routes/api/gallery-review";
+import { action as favoritesPhotos } from "../app/routes/api/gallery-photos";
+import { formatGalleryDate } from "../app/lib/gallery-client-tools.shared";
 
 function createRouteArgs(request: Request, params: Record<string, string> = {}) {
   const url = new URL(request.url);
@@ -136,6 +142,123 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
       .run(now + 86_400_000, gallery.id);
     return { gallery, plainCode, mediaId, file };
   }
+
+  async function clientCookie(code: string) {
+    const session = await getGallerySessionStorage().getSession();
+    const token = createGalleryCsrfToken();
+    session.set("csrfToken", token);
+    const auth = await authenticateGalleryCode(new Request("http://127.0.0.1:3000/fr/espace-client", {
+      headers: { Origin: "http://127.0.0.1:3000", "x-forwarded-for": "127.0.0.1" },
+    }), code, token, session);
+    if (!auth.success) throw new Error(auth.error);
+    return auth;
+  }
+
+  it("downloads only authorized selected photos, ignoring duplicates, videos and removed or foreign photos", async () => {
+    const { gallery, plainCode, mediaId } = createVideoFixture(Buffer.from("video"));
+    const other = createVideoFixture(Buffer.from("other"));
+    const db = getGalleryDb();
+    const photos = ["selected.jpg", "not-selected.jpg", "removed.jpg", "foreign.jpg"].map((name, index) => {
+      const id = crypto.randomUUID();
+      const galleryId = index === 3 ? other.gallery.id : gallery.id;
+      fs.writeFileSync(path.join(testMediaPath, galleryId, id), name);
+      db.prepare(`INSERT INTO gallery_media (id,gallery_id,media_type,sort_order,original_filename,mime_type,file_size,content_hash,is_ready,created_at,updated_at)
+        VALUES (?,?,'photo',?,?,'image/jpeg',?,?,1,?,?)`).run(id, galleryId, index + 1, name, name.length, id, Date.now(), Date.now());
+      return id;
+    });
+    db.prepare("DELETE FROM gallery_media WHERE id=?").run(photos[2]);
+    const auth = await clientCookie(plainCode);
+    const inputs = new URLSearchParams({ ids: [photos[0], photos[0], photos[2], photos[3], mediaId].join(",") });
+    const request = (route: string) => new Request("http://127.0.0.1:3000/api/gallery/" + gallery.public_id + "/" + route, {
+      method: "POST", headers: { Cookie: auth.sessionCookie, Origin: "http://127.0.0.1:3000" }, body: inputs,
+    });
+    const params = { publicId: gallery.public_id };
+    const selection = await favoritesPhotos(createRouteArgs(request("photos"), params));
+    expect((await selection.json()).photos.map((item: { id: string }) => item.id)).toEqual([photos[0]]);
+    const prepared = await favoritesDownload(createRouteArgs(request("download"), params));
+    expect(prepared.status).toBe(200);
+    const { href } = await prepared.json();
+    const otherSession = await clientCookie(plainCode);
+    const forbidden = await zipLoader(createRouteArgs(new Request("http://127.0.0.1:3000" + href, { headers: { Cookie: otherSession.sessionCookie } }), params));
+    expect(forbidden.status).toBe(404);
+    const zip = await zipLoader(createRouteArgs(new Request("http://127.0.0.1:3000" + href, { headers: { Cookie: auth.sessionCookie } }), params));
+    expect(zip.status).toBe(200);
+    const contents = Buffer.from(await zip.arrayBuffer()).toString("utf8");
+    expect(contents).toContain("Favorites/selected.jpg");
+    expect(contents).not.toContain("Photos/selected.jpg");
+    for (const name of ["not-selected", "removed.jpg", "foreign.jpg", "film.mp4"]) expect(contents).not.toContain(name);
+  });
+
+  it("records selected review versions, rejects stale or invalid decisions, and retains removed content history", async () => {
+    const { gallery, plainCode, mediaId } = createVideoFixture(Buffer.from("video"));
+    const auth = await clientCookie(plainCode);
+    const request = new Request("http://127.0.0.1:3000/api/gallery/" + gallery.public_id + "/review", { headers: { Cookie: auth.sessionCookie } });
+    const token = galleryReviewToken(await getGallerySession(request));
+    const send = (revision: number, decision: string, comment = "", csrf = token) => reviewAction(createRouteArgs(new Request(request.url, {
+      method: "POST", headers: { Cookie: auth.sessionCookie, Origin: "http://127.0.0.1:3000" },
+      body: new URLSearchParams({ csrfToken: csrf, kind: "video", id: mediaId, revision: String(revision), decision, comment, timecode: decision === "changes" ? "01:23" : "" }),
+    }), { publicId: gallery.public_id }));
+    expect(getClientReviews(gallery.id)).toEqual([]);
+    configureReview(gallery.id, "video", mediaId, "enable", 1);
+    expect((await send(1, "approved")).status).toBe(409);
+    setReviewEnabled(gallery.id, true);
+    expect((await send(1, "changes")).status).toBe(400);
+    expect((await send(1, "approved", "", "invalid")).status).toBe(403);
+    expect((await send(1, "changes", "Corriger le début")).status).toBe(200);
+    expect((await send(1, "changes", "Corriger le début")).status).toBe(200);
+    expect((await send(1, "approved")).status).toBe(409);
+    configureReview(gallery.id, "video", mediaId, "reopen", 1);
+    expect((await send(1, "approved")).status).toBe(409);
+    expect((await send(2, "approved")).status).toBe(200);
+    getGalleryDb().prepare("DELETE FROM gallery_media WHERE id=?").run(mediaId);
+    expect(getClientReviews(gallery.id)).toEqual([]);
+    expect(getAdminReviews(gallery.id)[0]).toMatchObject({ available: false, history: [
+      expect.objectContaining({ revision: 2, decision: "approved" }),
+      expect.objectContaining({ revision: 1, decision: "changes", comment: "Corriger le début", timecode: "01:23" }),
+    ] });
+  });
+
+  it("checks group membership, publication, expiration, code revocation and individual codes on every access", async () => {
+    const first = createVideoFixture(Buffer.from("first"));
+    const second = createVideoFixture(Buffer.from("second"));
+    const group = createGroup("Client");
+    const anotherGroup = createGroup("Other");
+    attachGallery(group, first.gallery.id);
+    attachGallery(group, second.gallery.id);
+    expect(() => attachGallery(anotherGroup, first.gallery.id)).toThrow();
+    authorizeGroupGallery(group, first.gallery.id, true);
+    const code = generateGalleryCode().replace("PARALLAX-", "PARALLAX-GROUPE-");
+    setGroupCode(group, hashGalleryCode(code), encryptGalleryCode(code));
+    const auth = await clientCookie(code);
+    expect(auth.group).toBe(true);
+    const request = new Request("http://127.0.0.1:3000/fr/groupe/" + group, { headers: { Cookie: auth.sessionCookie } });
+    expect((await requireGalleryGroupAccess(request, group)).name).toBe("Client");
+    expect((await requireGalleryAccess(request, first.gallery.public_id, first.mediaId, true)).gallery.id).toBe(first.gallery.id);
+    await expect(requireGalleryAccess(request, second.gallery.public_id, undefined, true)).rejects.toMatchObject({ status: 401 });
+    authorizeGroupGallery(group, second.gallery.id, true);
+    moveGroupGallery(group, second.gallery.id, -1);
+    expect(getGroupMembers(group, true).map(item => item.id)).toEqual([second.gallery.id, first.gallery.id]);
+    const independent = createGallery({ title: "Independent", clientName: "Client", projectDate: "2026-11-03" }).gallery;
+    const adminList = await listLoader(createRouteArgs(new Request("http://127.0.0.1:3000/admin/galleries", { headers: { Cookie: adminCookie } })));
+    const listing = await adminList.json();
+    expect(listing.groups).toContainEqual({ id: group, name: "Client", memberIds: [second.gallery.id, first.gallery.id] });
+    expect(listing.groups.flatMap((item: { memberIds: string[] }) => item.memberIds)).not.toContain(independent.id);
+    expect(listing.galleries).toContainEqual(expect.objectContaining({ id: independent.id }));
+
+    getGalleryDb().prepare("UPDATE galleries SET expires_at=? WHERE id=?").run(Date.now() - 1, first.gallery.id);
+    await expect(requireGalleryAccess(request, first.gallery.public_id, undefined, true)).rejects.toMatchObject({ status: 401 });
+    detachGallery(group, second.gallery.id);
+    await expect(requireGalleryAccess(request, second.gallery.public_id, undefined, true)).rejects.toMatchObject({ status: 401 });
+    attachGallery(group, second.gallery.id);
+    authorizeGroupGallery(group, second.gallery.id, true);
+    setGroupCode(group, null, null);
+    await expect(requireGalleryAccess(request, second.gallery.public_id, undefined, true)).rejects.toMatchObject({ status: 401 });
+    deleteGroup(group);
+    const individual = await clientCookie(second.plainCode);
+    expect((await requireGalleryAccess(new Request(request.url, { headers: { Cookie: individual.sessionCookie } }), second.gallery.public_id, second.mediaId, true)).gallery.id).toBe(second.gallery.id);
+    expect(formatGalleryDate("2026-11-26", "fr")).toBe("26 novembre 2026");
+    expect(formatGalleryDate("2026-11-26", "en")).toBe("26 November 2026");
+  });
 
   it("counts FR and EN public views by stable project, excludes bots and team browsers and protects admin statistics", async () => {
     const portfolio = createDefaultPortfolioContent();

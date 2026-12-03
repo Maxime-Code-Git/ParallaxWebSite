@@ -78,6 +78,7 @@ interface DashboardModule {
 }
 
 const MODULES: DashboardModule[] = [
+  { id: "gallery-groups", title: "Groupes clients", description: "Regrouper des galeries et gérer leurs codes d’accès.", status: "Actif", isActive: true, href: "/admin/gallery-groups" },
   { id: "statistics", title: "Statistiques du site", description: "Consultations publiques et projets les plus consultés sur 7, 30 ou 90 jours.", status: "Actif", isActive: true, href: "/admin/statistics" },
   {
     id: "home",

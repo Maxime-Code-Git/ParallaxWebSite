@@ -5,6 +5,7 @@ import { getClientIp, validateOrigin } from "./security.server";
 import { checkRateLimit, resetRateLimit, RateLimitExceededError } from "./rate-limit.server";
 import { getGalleryDb } from "./gallery-db.server";
 import type { Gallery, GalleryMediaRow } from "./gallery.server";
+import { getGroup, type GalleryGroup } from "./gallery-groups.server";
 
 // Standard private headers for all gallery endpoints
 export const GALLERY_PRIVATE_HEADERS: Record<string, string> = {
@@ -209,9 +210,47 @@ export function verifyGalleryCsrfToken(session: Session, token: string | null): 
   return crypto.timingSafeEqual(Buffer.from(token, "hex"), Buffer.from(stored, "hex"));
 }
 
+function validSessionTime(session: Session, now = Date.now()): boolean {
+  const issuedAt = session.get("issuedAt");
+  const expiresAt = session.get("expiresAt");
+  return typeof issuedAt === "number" && Number.isFinite(issuedAt) && issuedAt <= now + 60_000 &&
+    typeof expiresAt === "number" && Number.isFinite(expiresAt) && expiresAt > issuedAt && now < expiresAt;
+}
+
+function authenticatedGroup(session: Session): GalleryGroup | undefined {
+  const id = session.get("groupId");
+  if (typeof id !== "string" || !validSessionTime(session)) return;
+  const group = getGroup(id);
+  if (group?.code_hash && group.code_generation && group.code_generation === session.get("groupGeneration")) return group;
+}
+
+export async function requireGalleryGroupAccess(request: Request, id: string) {
+  const session = await getGallerySession(request);
+  const group = authenticatedGroup(session);
+  if (!group || group.id !== id) {
+    const login = new URL(request.url).pathname.startsWith("/en/") ? "/en/client-area" : "/fr/espace-client";
+    throw redirect(login + "?status=unavailable", { headers: GALLERY_PRIVATE_HEADERS });
+  }
+  return group;
+}
+
+// A token bound to the authenticated session for review actions throughout the session.
+export function galleryReviewToken(session: Session): string {
+  const nonce = session.get("csrfToken");
+  return typeof nonce === "string" && nonce.length === 64
+    ? crypto.createHmac("sha256", getHmacKey()).update("review:" + nonce).digest("hex") : "";
+}
+
+export function verifyGalleryReviewToken(session: Session, token: string): boolean {
+  const expected = galleryReviewToken(session);
+  return Boolean(expected && /^[a-f0-9]{64}$/.test(token) &&
+    crypto.timingSafeEqual(Buffer.from(token, "hex"), Buffer.from(expected, "hex")));
+}
+
 export interface GalleryAccessResult {
   gallery: Gallery;
   media?: GalleryMediaRow;
+  groupId?: string;
 }
 
 /**
@@ -230,15 +269,13 @@ export async function requireGalleryAccess(
   const session = await getGallerySession(request);
   const sessionGalleryId = session.get("galleryId") as string | undefined;
   const sessionCodeVersion = session.get("codeVersion") as number | undefined;
-  const issuedAt = session.get("issuedAt") as number | undefined;
-  const expiresAt = session.get("expiresAt") as number | undefined;
 
   const now = Date.now();
 
+  const group = authenticatedGroup(session);
   const handleUnauthorized = async (message = "Unauthorized", statusParam = "expired"): Promise<never> => {
-    const destroyCookie = await destroyGallerySession(session);
     const headers = new Headers(GALLERY_PRIVATE_HEADERS);
-    headers.set("Set-Cookie", destroyCookie);
+    if (!group) headers.set("Set-Cookie", await destroyGallerySession(session));
 
     if (isApiRequest || request.url.includes(".data")) {
       throw new Response(JSON.stringify({ error: message }), { status: 401, headers });
@@ -246,18 +283,7 @@ export async function requireGalleryAccess(
     throw redirect(`${loginBase}?status=${statusParam}`, { headers });
   };
 
-  // Reject missing, non-numeric, non-finite, future-issued or expired timestamps
-  if (
-    !sessionGalleryId ||
-    typeof sessionCodeVersion !== "number" ||
-    typeof issuedAt !== "number" ||
-    !Number.isFinite(issuedAt) ||
-    typeof expiresAt !== "number" ||
-    !Number.isFinite(expiresAt) ||
-    issuedAt > now + 60_000 || // clock skew tolerance
-    expiresAt <= issuedAt ||
-    now >= expiresAt
-  ) {
+  if (!group && (!sessionGalleryId || typeof sessionCodeVersion !== "number" || !validSessionTime(session, now))) {
     throw await handleUnauthorized("Session invalide ou expirée", "expired");
   }
 
@@ -268,7 +294,7 @@ export async function requireGalleryAccess(
     | Gallery
     | undefined;
 
-  if (!gallery || gallery.id !== sessionGalleryId) {
+  if (!gallery || (group ? !db.prepare("SELECT 1 FROM gallery_group_members WHERE gallery_id=? AND group_id=? AND authorized=1").get(gallery.id, group.id) : gallery.id !== sessionGalleryId)) {
     throw await handleUnauthorized("Galerie introuvable ou non autorisée", "unavailable");
   }
 
@@ -286,11 +312,6 @@ export async function requireGalleryAccess(
     throw await handleUnauthorized("Galerie expirée", "expired");
   }
 
-  // Invariant: session cannot outlive gallery
-  if (expiresAt > gallery.expires_at && now >= gallery.expires_at) {
-    throw await handleUnauthorized("Galerie expirée", "expired");
-  }
-
   // The durable generation changes on every rotation, independently of clock resolution.
   // Legacy galleries have NULL until explicitly rotated, preserving their valid sessions.
   const codeRow = db.prepare(`
@@ -302,9 +323,9 @@ export async function requireGalleryAccess(
     | undefined;
 
   if (
-    !codeRow ||
+    !group && (!codeRow ||
     codeRow.version !== sessionCodeVersion ||
-    (codeRow.code_generation != null && session.get("codeGeneration") !== codeRow.code_generation)
+    (codeRow.code_generation != null && session.get("codeGeneration") !== codeRow.code_generation))
   ) {
     throw await handleUnauthorized("Code d'accès renouvelé, veuillez vous reconnecter", "expired");
   }
@@ -321,11 +342,11 @@ export async function requireGalleryAccess(
     }
   }
 
-  return { gallery, media: mediaRow };
+  return { gallery, media: mediaRow, ...(group ? { groupId: group.id } : {}) };
 }
 
 export type GalleryAuthResult =
-  | { success: true; publicId: string; sessionCookie: string }
+  | { success: true; publicId: string; sessionCookie: string; group?: true }
   | { success: false; status: number; error: string; retryAfter?: number };
 
 /**
@@ -402,6 +423,22 @@ export async function authenticateGalleryCode(
     | undefined;
 
   if (!codeRow) {
+    const group = db.prepare("SELECT id, code_generation FROM gallery_groups WHERE code_hash=?").get(codeHash) as
+      { id: string; code_generation: string } | undefined;
+    if (group && group.code_generation) {
+      const now = Date.now();
+      session.unset("galleryId");
+      session.unset("codeVersion");
+      session.unset("codeGeneration");
+      session.set("groupId", group.id);
+      session.set("groupGeneration", group.code_generation);
+      session.set("issuedAt", now);
+      session.set("expiresAt", now + 8 * 60 * 60 * 1000);
+      session.set("csrfToken", createGalleryCsrfToken());
+      session.set("csrfExpiresAt", now + 15 * 60 * 1000);
+      try { resetRateLimit(ip, "gallery"); } catch { /* Non-blocking */ }
+      return { success: true, publicId: group.id, group: true, sessionCookie: await commitGallerySession(session) };
+    }
     return {
       success: false,
       status: 401,
@@ -447,6 +484,8 @@ export async function authenticateGalleryCode(
   const sessionExpiresAt = Math.min(now + maxSessionDurationMs, gallery.expires_at);
 
   // Set authenticated session attributes
+  session.unset("groupId");
+  session.unset("groupGeneration");
   session.set("galleryId", gallery.id);
   session.set("codeVersion", codeRow.version);
   session.set("codeGeneration", codeRow.code_generation);

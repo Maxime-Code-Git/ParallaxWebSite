@@ -1,10 +1,15 @@
+import { makeSelectionTicket, getSelectionTicket } from "../../lib/gallery-client-tools.server";
+import { validateOrigin, readStrictFormUrlEncoded } from "../../lib/security.server";
+import { ClientToolsError } from "../../lib/gallery-client-tools.shared";
 import path from "node:path";
 import { Readable } from "node:stream";
-import type { LoaderFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import yazl from "yazl";
 import { ENV } from "../../lib/env.server";
 import {
   requireGalleryAccess,
+  getGallerySession,
+  galleryReviewToken,
   GALLERY_PRIVATE_HEADERS,
 } from "../../lib/gallery-auth.server";
 import { getGalleryMediaList } from "../../lib/gallery.server";
@@ -124,6 +129,20 @@ function createLazySecureEntryStream(
   return stream;
 }
 
+export async function action({ request, params }: ActionFunctionArgs) {
+  if (request.method !== "POST" || !validateOrigin(request)) return new Response(null, { status: 403, headers: GALLERY_PRIVATE_HEADERS });
+  if (!params.publicId) return new Response(null, { status: 400, headers: GALLERY_PRIVATE_HEADERS });
+  const { gallery } = await requireGalleryAccess(request, params.publicId, undefined, true);
+  let ids: string;
+  try {
+    ids = (await readStrictFormUrlEncoded(request, 900_000, ["ids"])).get("ids") || "";
+    const ticket = makeSelectionTicket(gallery.id, galleryReviewToken(await getGallerySession(request)), ids);
+    return Response.json({ href: "/api/gallery/" + gallery.public_id + "/download?type=favorites&ticket=" + ticket }, { headers: GALLERY_PRIVATE_HEADERS });
+  } catch (error) {
+    return new Response("Invalid photo selection", { status: error instanceof ClientToolsError ? error.status : 400, headers: GALLERY_PRIVATE_HEADERS });
+  }
+}
+
 export async function loader({ request, params }: LoaderFunctionArgs) {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method Not Allowed", {
@@ -140,7 +159,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const url = new URL(request.url);
   const typeParam = url.searchParams.get("type");
 
-  if (typeParam !== "all" && typeParam !== "photos" && typeParam !== "videos") {
+  if (typeParam !== "all" && typeParam !== "photos" && typeParam !== "videos" && typeParam !== "favorites") {
     return new Response("Bad Request: type parameter must be 'all', 'photos', or 'videos'", {
       status: 400,
       headers: GALLERY_PRIVATE_HEADERS,
@@ -149,12 +168,23 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
   const { gallery } = await requireGalleryAccess(request, publicId, undefined, true);
 
+  if (typeParam === "favorites") {
+    try {
+      const photos = getSelectionTicket(gallery.id, galleryReviewToken(await getGallerySession(request)), url.searchParams.get("ticket") || "");
+      return downloadGallery(request, gallery, "favorites", photos);
+    } catch (error) {
+      return new Response("Selection unavailable", { status: error instanceof ClientToolsError ? error.status : 400, headers: GALLERY_PRIVATE_HEADERS });
+    }
+  }
+
   let filterType: "photo" | "video" | undefined;
   if (typeParam === "photos") filterType = "photo";
   else if (typeParam === "videos") filterType = "video";
 
-  const mediaItems = getGalleryMediaList(gallery.id, filterType);
+  return downloadGallery(request, gallery, typeParam, getGalleryMediaList(gallery.id, filterType));
+}
 
+function downloadGallery(request: Request, gallery: Awaited<ReturnType<typeof requireGalleryAccess>>["gallery"], typeParam: "all" | "photos" | "videos" | "favorites", mediaItems: ReturnType<typeof getGalleryMediaList>) {
   if (mediaItems.length === 0) {
     return new Response("No media to download for the requested type", {
       status: 404,
@@ -167,7 +197,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const usedNames = new Set<string>();
 
   for (const item of mediaItems) {
-    const folder = item.media_type === "photo" ? "Photos" : "Videos";
+    const folder = typeParam === "favorites" ? "Favorites" : item.media_type === "photo" ? "Photos" : "Videos";
     const rawBase = path.basename(item.original_filename || "media");
     let safeBase = rawBase.replace(/[\0\r\n/\\]/g, "_").trim();
     if (!safeBase) safeBase = "media";
@@ -262,7 +292,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     );
 
     return new Response(trackGalleryDownload(request, outputStream, {
-      galleryId: gallery.id, kind: typeParam, label: zipFilename, itemCount: filesToAdd.length,
+      galleryId: gallery.id, kind: typeParam === "favorites" ? "photos" : typeParam, label: zipFilename, itemCount: filesToAdd.length,
     }), {
       status: 200,
       headers: {

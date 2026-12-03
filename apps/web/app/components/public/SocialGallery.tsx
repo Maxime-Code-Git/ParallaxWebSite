@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useRef, useState } from "react";
 import { SOCIAL_PLATFORMS, socialPosterUrl, type SocialGallery as SocialGalleryData, type SocialPost } from "../../lib/gallery-social.shared";
 import styles from "./socialGallery.module.css";
@@ -29,7 +30,7 @@ function CopyText({ label, value, isEn }: { label: string; value: string; isEn: 
   );
 }
 
-export function SocialPostCard({ post, base, isEn = false, canDownload = true }: { post: SocialPost; base: string; isEn?: boolean; canDownload?: boolean }) {
+export function SocialPostCard({ post, base, isEn = false, canDownload = true, review }: { post: SocialPost; base: string; isEn?: boolean; canDownload?: boolean; review?: ReactNode }) {
   const [index, setIndex] = useState(0);
   const current = Math.min(index, post.assets.length - 1);
   const asset = post.assets[current];
@@ -67,11 +68,12 @@ export function SocialPostCard({ post, base, isEn = false, canDownload = true }:
         <CopyText label="Hashtags" value={post.hashtags} isEn={isEn} />
         <CopyText label={isEn ? "Publishing notes" : "Instructions de publication"} value={post.notes} isEn={isEn} />
       </div>}
+      {review}
     </article>
   );
 }
 
-export function SocialGallery({ social, base, lang = "fr", preview = false }: { social?: SocialGalleryData; base: string; lang?: "fr" | "en"; preview?: boolean }) {
+export function SocialGallery({ social, base, lang = "fr", preview = false, renderReview }: { social?: SocialGalleryData; base: string; lang?: "fr" | "en"; preview?: boolean; renderReview?: (post: SocialPost) => ReactNode }) {
   const isEn = lang === "en";
   if (!social?.enabled) return null;
   const platforms = SOCIAL_PLATFORMS.filter(platform => social.posts.some(post => post.platform === platform) || social.descriptions[platform]);
@@ -86,7 +88,7 @@ export function SocialGallery({ social, base, lang = "fr", preview = false }: { 
             return <details className={styles.platform} key={platform} data-platform={platform}>
               <summary><span>{platform}</span><span className={styles.count}>{posts.length}</span></summary>
               {social.descriptions[platform] && <p className={styles.platformDescription}>{social.descriptions[platform]}</p>}
-              <div className={styles.grid}>{posts.map(post => <SocialPostCard key={post.id} post={post} base={base} isEn={isEn} canDownload={!preview} />)}</div>
+              <div className={styles.grid}>{posts.map(post => <SocialPostCard key={post.id} post={post} base={base} isEn={isEn} canDownload={!preview} review={renderReview?.(post)} />)}</div>
             </details>;
           })}
         </div>
