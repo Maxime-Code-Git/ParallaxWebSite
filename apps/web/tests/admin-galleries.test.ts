@@ -54,6 +54,7 @@ import { generateGalleryCode, hashGalleryCode, encryptGalleryCode, getGallerySes
 import { action as reviewAction } from "../app/routes/api/gallery-review";
 import { action as favoritesPhotos } from "../app/routes/api/gallery-photos";
 import { formatGalleryDate } from "../app/lib/gallery-client-tools.shared";
+import { getNotificationSettings, saveNotificationSettings, collectNotifications } from "../app/lib/notifications.server";
 
 function createRouteArgs(request: Request, params: Record<string, string> = {}) {
   const url = new URL(request.url);
@@ -194,8 +195,10 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
     const auth = await clientCookie(plainCode);
     const request = new Request("http://127.0.0.1:3000/api/gallery/" + gallery.public_id + "/review", { headers: { Cookie: auth.sessionCookie } });
     const token = galleryReviewToken(await getGallerySession(request));
-    const send = (revision: number, decision: string, comment = "", csrf = token) => reviewAction(createRouteArgs(new Request(request.url, {
-      method: "POST", headers: { Cookie: auth.sessionCookie, Origin: "http://127.0.0.1:3000" },
+    const notificationSettings = getNotificationSettings();
+    saveNotificationSettings({ ...notificationSettings, enabled: true, recipients: ["team@example.com"], events: { ...notificationSettings.events, changes: true, approved: true } });
+    const send = (revision: number, decision: string, comment = "", csrf = token, excluded = false) => reviewAction(createRouteArgs(new Request(request.url, {
+      method: "POST", headers: { Cookie: auth.sessionCookie + (excluded ? "; " + activityExclusionCookie(true).split(";")[0] : ""), Origin: "http://127.0.0.1:3000" },
       body: new URLSearchParams({ csrfToken: csrf, kind: "video", id: mediaId, revision: String(revision), decision, comment, timecode: decision === "changes" ? "01:23" : "" }),
     }), { publicId: gallery.public_id }));
     expect(getClientReviews(gallery.id)).toEqual([]);
@@ -204,12 +207,14 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
     setReviewEnabled(gallery.id, true);
     expect((await send(1, "changes")).status).toBe(400);
     expect((await send(1, "approved", "", "invalid")).status).toBe(403);
-    expect((await send(1, "changes", "Corriger le début")).status).toBe(200);
+    expect((await send(1, "changes", "Corriger le début", token, true)).status).toBe(200);
     expect((await send(1, "changes", "Corriger le début")).status).toBe(200);
     expect((await send(1, "approved")).status).toBe(409);
     configureReview(gallery.id, "video", mediaId, "reopen", 1);
     expect((await send(1, "approved")).status).toBe(409);
     expect((await send(2, "approved")).status).toBe(200);
+    collectNotifications(Date.now(), []);
+    expect(getGalleryDb().prepare("SELECT kind FROM notification_events").all()).toEqual([{ kind: "approved" }]);
     getGalleryDb().prepare("DELETE FROM gallery_media WHERE id=?").run(mediaId);
     expect(getClientReviews(gallery.id)).toEqual([]);
     expect(getAdminReviews(gallery.id)[0]).toMatchObject({ available: false, history: [

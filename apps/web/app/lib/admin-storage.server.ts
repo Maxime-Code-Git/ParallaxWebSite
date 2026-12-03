@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -9,7 +10,7 @@ const run = promisify(execFile);
 const CACHE_MS = 5 * 60 * 1000;
 const LOW_FREE_BYTES = 20 * 1024 ** 3;
 export const lowSpacePercent = 10;
-export interface StorageVolume { labels: string[]; total: number; used: number; free: number; low: boolean }
+export interface StorageVolume { id: string; labels: string[]; total: number; used: number; free: number; low: boolean }
 export interface StorageOverview { dataBytes: number | null; partial: boolean; volumes: StorageVolume[]; measuredAt: number }
 
 function resolveSources() {
@@ -33,10 +34,20 @@ function resolveSources() {
   return { candidates, partial };
 }
 
-async function measure(sources: ReturnType<typeof resolveSources>): Promise<StorageOverview> {
+// A mount path is stable across reboots, unlike a filesystem device number.
+function volumeId(candidate: string, device: number): string {
+  let root = candidate;
+  while (path.dirname(root) !== root) {
+    const parent = path.dirname(root);
+    try { if (fs.statSync(parent).dev !== device) break; }
+    catch { break; }
+    root = parent;
+  }
+  return createHash("sha256").update(root).digest("hex");
+}
+
+function measureVolumes(sources: ReturnType<typeof resolveSources>) {
   const volumes = new Map<number, StorageVolume>();
-  const uniquePaths = [...new Set(sources.candidates.map(item => item.path))].sort((a, b) => a.length - b.length);
-  const roots = uniquePaths.filter((item, index) => !uniquePaths.slice(0, index).some(parent => item.startsWith(parent + path.sep)));
   let partial = sources.partial;
   for (const item of sources.candidates) {
     try {
@@ -51,9 +62,22 @@ async function measure(sources: ReturnType<typeof resolveSources>): Promise<Stor
       const free = stat.bsize * stat.bavail;
       const used = stat.bsize * (stat.blocks - stat.bfree);
       if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(free) || free < 0 || !Number.isFinite(used) || used < 0) throw new Error("Mesure invalide");
-      volumes.set(device, { labels: [item.label], total, used, free, low: free < LOW_FREE_BYTES || free / total < lowSpacePercent / 100 });
+      volumes.set(device, { id: volumeId(item.path, device), labels: [item.label], total, used, free, low: free < LOW_FREE_BYTES || free / total < lowSpacePercent / 100 });
     } catch { partial = true; }
   }
+  return { volumes: [...volumes.values()], partial };
+}
+
+// The notification worker needs free capacity only, so avoid walking media directories.
+export function getStorageVolumes(): StorageVolume[] {
+  try { return measureVolumes(resolveSources()).volumes; }
+  catch { return []; }
+}
+
+async function measure(sources: ReturnType<typeof resolveSources>): Promise<StorageOverview> {
+  const { volumes, partial } = measureVolumes(sources);
+  const uniquePaths = [...new Set(sources.candidates.map(item => item.path))].sort((a, b) => a.length - b.length);
+  const roots = uniquePaths.filter((item, index) => !uniquePaths.slice(0, index).some(parent => item.startsWith(parent + path.sep)));
   const bytes = await Promise.all(roots.map(async root => {
     try {
       const { stdout } = await run("du", ["-sk", root], { timeout: 5000, maxBuffer: 64 * 1024 });
@@ -64,7 +88,7 @@ async function measure(sources: ReturnType<typeof resolveSources>): Promise<Stor
   }));
   const measured = bytes.filter((amount): amount is number => amount !== null);
   return { dataBytes: measured.length ? measured.reduce((sum, amount) => sum + amount, 0) : null,
-    partial: partial || measured.length !== roots.length, volumes: [...volumes.values()], measuredAt: Date.now() };
+    partial: partial || measured.length !== roots.length, volumes, measuredAt: Date.now() };
 }
 
 let cache: { key: string; expires: number; value: Promise<StorageOverview> } | undefined;

@@ -2,6 +2,7 @@ import type { ActionFunctionArgs } from "react-router";
 import { requireGalleryAccess, getGallerySession, verifyGalleryReviewToken, GALLERY_PRIVATE_HEADERS } from "../../lib/gallery-auth.server";
 import { readStrictFormUrlEncoded, validateOrigin } from "../../lib/security.server";
 import { getClientReviews, submitReview } from "../../lib/gallery-client-tools.server";
+import { isBrowserExcluded } from "../../lib/activity-preferences.server";
 import { ClientToolsError } from "../../lib/gallery-client-tools.shared";
 
 export async function action({ request, params }: ActionFunctionArgs) {
@@ -16,7 +17,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
     if ((kind !== "photo" && kind !== "video" && kind !== "social") || (decision !== "approved" && decision !== "changes") || !Number.isSafeInteger(revision) || revision < 1) {
       return Response.json({ error: "Invalid decision" }, { status: 400, headers });
     }
-    submitReview(gallery.id, kind, id, revision, decision, form.get("comment") || "", form.get("timecode") || "");
+    submitReview(gallery.id, kind, id, revision, decision, form.get("comment") || "", form.get("timecode") || "", !isBrowserExcluded(request));
     return Response.json({ review: getClientReviews(gallery.id).find(item => item.kind === kind && item.id === id) }, { headers });
   } catch (error) {
     return Response.json({ error: "Unable to save decision" }, { status: error instanceof ClientToolsError ? error.status : 400, headers });

@@ -44,6 +44,7 @@ export default [
   // Administration
   route("admin", "routes/admin/login.tsx"),
   route("admin/dashboard", "routes/admin/dashboard.tsx"),
+  route("admin/notifications", "routes/admin/notifications.tsx"),
   route("admin/statistics", "routes/admin/statistics.tsx"),
   route("admin/home", "routes/admin/home.tsx"),
   route("admin/services", "routes/admin/services.tsx"),

@@ -190,6 +190,7 @@ describe("Admin UI Components", () => {
       const expectedModules = [
         "Statistiques du site",
         "Groupes clients",
+        "Notifications",
         "Accueil",
         "Projets et portfolio",
         "Services photo et vidéo",

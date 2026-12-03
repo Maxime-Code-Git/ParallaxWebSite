@@ -111,7 +111,7 @@ export function configureReview(galleryId: string, kind: ReviewKind, id: string,
   }
 }
 
-export function submitReview(galleryId: string, kind: ReviewKind, id: string, revision: number, decision: ReviewDecision, rawComment: string, rawTimecode: string) {
+export function submitReview(galleryId: string, kind: ReviewKind, id: string, revision: number, decision: ReviewDecision, rawComment: string, rawTimecode: string, notificationEligible = false) {
   const comment = rawComment.trim();
   const timecode = rawTimecode.trim();
   if ((decision === "changes" && !comment) || comment.length > 2000 ||
@@ -126,8 +126,8 @@ export function submitReview(galleryId: string, kind: ReviewKind, id: string, re
     if (item.decision) {
       if (item.decision !== decision || item.comment !== comment || item.timecode !== timecode) throw new ClientToolsError("Decision already recorded", 409);
     } else {
-      db.prepare("INSERT INTO gallery_review_events(gallery_id,kind,target_id,revision,decision,comment,timecode,occurred_at) VALUES (?,?,?,?,?,?,?,?)")
-        .run(galleryId, kind, id, revision, decision, comment, timecode, Date.now());
+      db.prepare("INSERT INTO gallery_review_events(gallery_id,kind,target_id,revision,decision,comment,timecode,occurred_at,notification_eligible) VALUES (?,?,?,?,?,?,?,?,?)")
+        .run(galleryId, kind, id, revision, decision, comment, timecode, Date.now(), Number(notificationEligible));
     }
     db.exec("COMMIT");
   } catch (error) {
