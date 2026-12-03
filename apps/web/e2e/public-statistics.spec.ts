@@ -16,7 +16,9 @@ test("counts visible navigation once and honors the independent browser exclusio
   expect(totalViews()).toBe(start);
   await page.goto("/fr");
   await expect.poll(totalViews).toBe(start + 1);
-  await page.locator('a[href="/fr/projets"]').first().click();
+  const menu = page.getByRole("button", { name: "Ouvrir le menu" });
+  if (await menu.isVisible()) await menu.click();
+  await page.locator('a[href="/fr/projets"]:visible').first().click();
   await expect(page).toHaveURL(/\/fr\/projets\/?$/);
   await expect.poll(totalViews).toBe(start + 2);
 
