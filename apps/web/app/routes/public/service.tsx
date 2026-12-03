@@ -8,6 +8,7 @@ import { ENV } from "../../lib/env.server";
 import { getHomePortfolioDestinations } from "../../lib/home-activity-links.server";
 import { getPortfolioOverviewUrl, getPortfolioProjectUrl } from "../../lib/localized-urls";
 import { getProjectVideos, resolveProjectPresentationMode } from "../../lib/portfolio-content.shared";
+import { getMonthlyContent, monthlyPaths } from "../../lib/monthly-content";
 import { getServicesContent, services } from "../../lib/service-content";
 import { getSiteContent } from "../../lib/site-content.server";
 import { cleanCommonContent } from "../../lib/site-content.shared";
@@ -56,6 +57,7 @@ export function loader({ url }: LoaderFunctionArgs) {
     serviceKey,
     page: content[serviceKey],
     area: content.area,
+    monthlyLinkLabel: getMonthlyContent(site).linkLabel[lang],
     otherLinkLabel: content[serviceKey === "photo" ? "video" : "photo"].linkLabel[lang],
     siteUrl: ENV.PUBLIC_SITE_URL,
     common: cleanCommonContent(site.common),
@@ -94,7 +96,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
 }
 
 export default function ServicePage() {
-  const { lang, serviceKey, common, projects, socials, contactType, page, area, otherLinkLabel } = useLoaderData<typeof loader>();
+  const { lang, serviceKey, common, projects, socials, contactType, page, area, otherLinkLabel, monthlyLinkLabel } = useLoaderData<typeof loader>();
   const service = services[serviceKey];
   const other = services[serviceKey === "photo" ? "video" : "photo"];
   const contactUrl = `/${lang}/contact${contactType ? `?type=${contactType}` : ""}`;
@@ -157,6 +159,7 @@ export default function ServicePage() {
           <div className={styles.links}>
             <Link to={getPortfolioOverviewUrl(lang)}>{labels[lang].portfolio}</Link>
             <Link to={other.paths[lang]}>{otherLinkLabel}</Link>
+            <Link to={monthlyPaths[lang]}>{monthlyLinkLabel}</Link>
           </div>
         </section>
       </main>

@@ -1,0 +1,22 @@
+.hero h1 { max-width: 20ch; }
+.hero .subtitle { color: var(--px-accent-hover); font-size: 15px; font-weight: 500; margin: 0 0 18px; }
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(14px, 2vw, 24px); margin: 26px 0; }
+.card { min-width: 0; display: flex; flex-direction: column; padding: clamp(20px, 2.5vw, 32px); background: var(--px-surface); border: 1px solid var(--px-line); border-radius: 16px; }
+.card h3 { overflow-wrap: anywhere; margin: 0 0 18px; font-size: 23px; font-weight: 500; }
+.card .price { margin: 0; overflow-wrap: anywhere; }
+.price strong { color: var(--px-text); font-size: clamp(26px, 3.2vw, 44px); font-weight: 600; letter-spacing: -.025em; }
+.price span { font-size: 13px; }
+.card .tax { font-size: 13px; margin: 0 0 22px; color: var(--px-text-2); }
+.features { margin: 0; border-top: 1px solid var(--px-line); }
+.features > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--px-line); }
+.features dt { color: var(--px-text-2); font-size: 14px; }
+.features dd { font-size: 14px; margin: 0; text-align: right; font-weight: 500; overflow-wrap: anywhere; max-width: 52%; }
+.scope { font-size: 14px; margin: 20px 0 0; }
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px 40px; margin: 32px 0 16px; }
+.notes h3 { font-weight: 500; font-size: 19px; margin: 0 0 10px; }
+.notes p, .sectionIntro { margin: 0; white-space: pre-line; }
+.sectionIntro { margin-top: -12px; }
+.contact { padding-top: 32px; }
+.contact > div { margin-top: 24px; }
+@media (max-width: 1050px) and (min-width: 701px) { .features > div { display: block; } .features dd { max-width: 100%; text-align: left; margin-top: 4px; } }
+@media (max-width: 700px) { .cards { grid-template-columns: 1fr; } .card { padding: 24px; } .price strong { font-size: 38px; } .notes { grid-template-columns: 1fr; } }

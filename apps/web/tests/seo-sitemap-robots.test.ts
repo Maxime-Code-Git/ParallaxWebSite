@@ -148,6 +148,9 @@ describe("Technical SEO, Robots, Sitemap and Metadata Suite", () => {
         }
       }
 
+      expect(xml).toContain(`<loc>${base}/fr/creation-contenu-mensuelle</loc>`);
+      expect(xml).toContain(`<loc>${base}/en/monthly-content-creation</loc>`);
+
       // Check strictly excluded paths
       expect(xml).not.toContain("/admin");
       expect(xml).not.toContain("/api");

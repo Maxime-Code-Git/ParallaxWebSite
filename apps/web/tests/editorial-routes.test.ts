@@ -10,12 +10,16 @@ import HomePage, { loader as homeLoader } from "../app/routes/public/home";
 import { loader as studioLoader } from "../app/routes/public/studio";
 import AdminHomePage, { action as adminHomeAction, loader as adminHomeLoader } from "../app/routes/admin/home";
 import { action as adminStudioAction, loader as adminStudioLoader } from "../app/routes/admin/studio";
+import { action as adminMonthlyAction } from "../app/routes/admin/monthly-content";
+import { loader as monthlyLoader } from "../app/routes/public/monthly-content";
+import { handleContactLoader } from "../app/lib/contact.server";
+import { defaultMonthlyContent, monthlyPaths } from "../app/lib/monthly-content";
 import { action as adminServicesAction } from "../app/routes/admin/services";
 import { getSession, commitSession } from "../app/lib/session.server";
 import { computeCredentialVersion } from "../app/lib/auth.server";
 import { getSiteContent } from "../app/lib/site-content.server";
-import { createDefaultPortfolioContent } from "../app/lib/portfolio-content.server";
-import { SERVICE_AREA_MAX_LENGTH, SERVICE_OFFER_COUNT, SERVICE_OFFER_FIELDS, SERVICE_PAGE_FIELDS, SERVICE_PAGE_IDS } from "@parallax/shared";
+import { createDefaultPortfolioContent, getRawPortfolioContent } from "../app/lib/portfolio-content.server";
+import { MONTHLY_PAGE_FIELDS, MONTHLY_PRODUCTION_FIELDS, MONTHLY_SOCIAL_FIELDS, SERVICE_AREA_MAX_LENGTH, SERVICE_OFFER_COUNT, SERVICE_OFFER_FIELDS, SERVICE_PAGE_FIELDS, SERVICE_PAGE_IDS } from "@parallax/shared";
 
 describe("Editorial Routes and Actions", () => {
   let tempDir: string;
@@ -140,6 +144,93 @@ describe("Editorial Routes and Actions", () => {
     form.set("photo.offerings.0.startingPrice", "");
     expect((await save()).data).toEqual({ saved: true });
     expect(getSiteContent().services?.photo.offerings[0].startingPriceCents).toBeUndefined();
+  });
+
+  it("saves all six monthly packages, validates the revision and price, and preserves other editorial content", async () => {
+    const cookie = await createValidAdminCookie();
+    const original = getSiteContent();
+    const form = new URLSearchParams({ csrfToken: "valid-csrf-token", revision: original.revision });
+    const put = (prefix: string, value: { fr: string; en: string }) => {
+      form.set(`${prefix}.fr`, value.fr);
+      form.set(`${prefix}.en`, value.en);
+    };
+    for (const field of Object.keys(MONTHLY_PAGE_FIELDS) as (keyof typeof MONTHLY_PAGE_FIELDS)[]) put(field, defaultMonthlyContent[field]);
+    defaultMonthlyContent.production.forEach((plan, index) => {
+      for (const field of Object.keys(MONTHLY_PRODUCTION_FIELDS) as (keyof typeof MONTHLY_PRODUCTION_FIELDS)[]) put(`production.${index}.${field}`, plan[field]);
+      form.set(`production.${index}.price`, String(plan.priceCents / 100));
+    });
+    defaultMonthlyContent.social.forEach((plan, index) => {
+      for (const field of Object.keys(MONTHLY_SOCIAL_FIELDS) as (keyof typeof MONTHLY_SOCIAL_FIELDS)[]) put(`social.${index}.${field}`, plan[field]);
+      form.set(`social.${index}.price`, String(plan.priceCents / 100));
+    });
+    form.set("production.0.price", "525,50");
+    const save = () => adminMonthlyAction(makeActionArgs(new Request("http://localhost:3000/admin/monthly-content", {
+      method: "POST", headers: { Origin: "http://localhost:3000", Cookie: cookie }, body: form,
+    })));
+    expect((await save()).data).toEqual({ saved: true });
+    const updated = getSiteContent();
+    expect(updated.home).toEqual(original.home);
+    expect(updated.legalPages).toEqual(original.legalPages);
+    expect(updated.monthlyContent?.production.map(plan => plan.priceCents)).toEqual([52550, 95000, 160000]);
+    expect(updated.monthlyContent?.social.map(plan => plan.priceCents)).toEqual([15000, 25000, 40000]);
+    expect((await save()).init).toMatchObject({ status: 409 });
+    form.set("revision", updated.revision);
+    form.set("social.0.price", "-1");
+    expect((await save()).init).toMatchObject({ status: 422 });
+    expect(getSiteContent()).toEqual(updated);
+    const data = monthlyLoader({ url: new URL(`http://localhost:3000${monthlyPaths.en}`) } as LoaderFunctionArgs);
+    expect(data.lang).toBe("en");
+    expect(data.page.title.en).toBe("Monthly content creation");
+    expect(data.page.production[0].priceCents).toBe(52550);
+  });
+
+  it("repairs only the specified texts in existing content and preserves gallery project metadata", async () => {
+    const site = getSiteContent();
+    site.home.hero.subtitle.fr = "Studio de creation visuelle basé à Bruxelles";
+    site.home.duo.text.fr = "Un texte personnalisé";
+    fs.writeFileSync(testContentFile, JSON.stringify(site));
+    const corrected = getSiteContent();
+    expect(corrected.home.hero.subtitle.fr).toBe("Studio de création visuelle basé à Bruxelles");
+    expect(corrected.home.duo.text.fr).toBe("Un texte personnalisé");
+    expect(corrected.revision).not.toBe(site.revision);
+    expect(getSiteContent()).toEqual(corrected);
+    const portfolio = createDefaultPortfolioContent();
+    const sports = portfolio.categories[0];
+    sports.slugFr = sports.slugEn = "sports";
+    sports.title = { fr: "Sports", en: "Sports" };
+    sports.entrySummary = { fr: "Présentation succincte pour la vue d'ensemble.", en: "Brief presentation for the portfolio overview." };
+    const project = portfolio.projects[0];
+    project.slugFr = project.slugEn = "tartes-woluwe";
+    project.coverAlt.fr = "Entré du magasin";
+    project.description[0].text.fr = "Entré du magasin, lumière naturelle.";
+    portfolio.projects[1].coverAlt.fr = "Entré du magasin";
+    const portfolioFile = process.env.PORTFOLIO_CONTENT_PATH!;
+    fs.writeFileSync(portfolioFile, JSON.stringify(portfolio));
+    const next = getRawPortfolioContent().content;
+    expect(next.categories[0].entrySummary).toEqual({ fr: "Des images qui capturent l'intensité, le mouvement et les émotions du sport.", en: "Images that capture the intensity, movement and emotion of sport." });
+    expect(next.projects[0].coverAlt.fr).toBe("Entrée du magasin");
+    expect(next.projects[0].description[0].text.fr).toBe("Entrée du magasin, lumière naturelle.");
+    expect(next.projects[0].galleryImageIds).toEqual(project.galleryImageIds);
+    expect(next.projects[1].coverAlt.fr).toBe("Entré du magasin");
+    expect(getRawPortfolioContent().content).toEqual(next);
+    expect(JSON.parse(fs.readFileSync(portfolioFile, "utf-8")).revision).toBe(next.revision);
+  });
+
+  it("prefills contact in the correct language only for a public project", async () => {
+    const portfolio = createDefaultPortfolioContent();
+    const project = portfolio.projects[0];
+    project.status = "published";
+    project.title = { fr: "Portrait d’artiste", en: "Artist portrait" };
+    const coverId = "12345678-abcd-4321-abcd-123456789012";
+    project.coverImageId = coverId;
+    portfolio.media[coverId] = { imageId: coverId, ownerType: "project", ownerId: project.id, mediaSlot: "cover", originalWidth: 1200, originalHeight: 800, originalFormat: "webp", variants: [{ name: "640p", width: 640, height: 427, webpSize: 1000, avifSize: 800 }], createdAt: 1000 };
+    fs.writeFileSync(process.env.PORTFOLIO_CONTENT_PATH!, JSON.stringify(portfolio));
+    const load = (lang: string) => handleContactLoader(makeLoaderArgs(new Request(`http://localhost:3000/${lang}/contact?project=${project.id}`)));
+    expect((await load("fr")).data.prefillMessage).toContain(project.title.fr);
+    expect((await load("en")).data.prefillMessage).toContain(project.title.en);
+    project.status = "draft";
+    fs.writeFileSync(process.env.PORTFOLIO_CONTENT_PATH!, JSON.stringify(portfolio));
+    expect((await load("fr")).data.prefillMessage).toBe("");
   });
 
   it("renders old activities as portfolio links and preserves a configured YouTube homepage link", async () => {

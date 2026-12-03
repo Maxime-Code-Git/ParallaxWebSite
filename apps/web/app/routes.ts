@@ -1,3 +1,4 @@
+import { monthlyPaths } from "./lib/monthly-content";
 import { services } from "./lib/service-content";
 import { type RouteConfig, index, route } from "@react-router/dev/routes";
 
@@ -12,6 +13,9 @@ export default [
   route("en/studio", "routes/public/studio.tsx", { id: "en-studio" }),
   route("fr/contact", "routes/public/contact.tsx", { id: "fr-contact" }),
   route("en/contact", "routes/public/contact.tsx", { id: "en-contact" }),
+
+  route(monthlyPaths.fr.slice(1), "routes/public/monthly-content.tsx", { id: "fr-monthly-content" }),
+  route(monthlyPaths.en.slice(1), "routes/public/monthly-content.tsx", { id: "en-monthly-content" }),
 
   // Public service landing pages
   ...Object.entries(services).flatMap(([service, { paths }]) => [
@@ -48,6 +52,7 @@ export default [
   route("admin/statistics", "routes/admin/statistics.tsx"),
   route("admin/home", "routes/admin/home.tsx"),
   route("admin/services", "routes/admin/services.tsx"),
+  route("admin/monthly-content", "routes/admin/monthly-content.tsx"),
   route("admin/studio", "routes/admin/studio.tsx"),
   route("admin/studios", "routes/admin/studios.tsx"),
   route("admin/contact", "routes/admin/contact.tsx"),

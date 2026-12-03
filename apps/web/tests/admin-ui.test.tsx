@@ -191,6 +191,7 @@ describe("Admin UI Components", () => {
         "Statistiques du site",
         "Groupes clients",
         "Notifications",
+        "Offres mensuelles",
         "Accueil",
         "Projets et portfolio",
         "Services photo et vidéo",

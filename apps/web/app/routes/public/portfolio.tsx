@@ -1163,6 +1163,12 @@ export default function PortfolioPage() {
                   ))}
                 </section>
               )}
+              <section className={styles.projectContact}>
+                <h2>{lang === "fr" ? "Vous souhaitez réaliser un projet similaire ?" : "Interested in a similar project?"}</h2>
+                <Link to={`/${lang}/contact?project=${encodeURIComponent(effectiveProject.id)}`} className={styles.projectContactLink}>
+                  {lang === "fr" ? "Parlons de votre projet" : "Let's discuss your project"}
+                </Link>
+              </section>
             </div>
           ) : activeSec ? (
             /* VIEW 2: Section Category Overview (Documentaire / Publicité) */

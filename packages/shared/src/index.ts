@@ -2970,6 +2970,49 @@ export function validateServicesContent(value: unknown): ServicesContent {
   };
 }
 
+export const MONTHLY_PAGE_FIELDS = {
+  title: 120, subtitle: 180, intro: 1200, seoTitle: 120, seoDescription: 320,
+  linkLabel: 80, quoteLabel: 80, productionTitle: 120, included: 1800, terms: 1800,
+  socialTitle: 120, socialIntro: 600, socialTerms: 2400,
+} as const;
+export const MONTHLY_PRODUCTION_FIELDS = { title: 80, sessions: 60, shoot: 120, photos: 60, videos: 100 } as const;
+export const MONTHLY_SOCIAL_FIELDS = {
+  title: 80, posts: 60, networks: 60, copy: 100, calendar: 100, approval: 100, performance: 120, followUp: 100, scope: 1000,
+} as const;
+export type MonthlyProduction = Record<keyof typeof MONTHLY_PRODUCTION_FIELDS, LocalizedString> & { priceCents: number };
+export type MonthlySocial = Record<keyof typeof MONTHLY_SOCIAL_FIELDS, LocalizedString> & { priceCents: number };
+export type MonthlyContent = Record<keyof typeof MONTHLY_PAGE_FIELDS, LocalizedString> & {
+  production: MonthlyProduction[];
+  social: MonthlySocial[];
+};
+
+function validateMonthlyTexts<T extends Record<string, number>>(value: Record<string, unknown>, fields: T, context: string) {
+  return Object.fromEntries(Object.entries(fields).map(([field, max]) => [field, validateServiceText(value[field], max, `${context}.${field}`)])) as Record<keyof T, LocalizedString>;
+}
+
+function validateMonthlyPlans<T extends Record<string, number>>(value: unknown, fields: T, context: string) {
+  if (!Array.isArray(value) || value.length !== 3) throw new ValidationError(`${context} doit contenir trois formules.`);
+  return value.map((input, index) => {
+    const plan = assertObject(input, `${context}.${index}`);
+    assertExactKeys(plan, [...Object.keys(fields), "priceCents"], context);
+    const price = plan.priceCents;
+    if (typeof price !== "number" || !Number.isSafeInteger(price) || price <= 0 || price > SERVICE_STARTING_PRICE_MAX_EUROS * 100) {
+      throw new ValidationError(`${context} : prix mensuel invalide.`);
+    }
+    return { ...validateMonthlyTexts(plan, fields, context), priceCents: price };
+  });
+}
+
+export function validateMonthlyContent(value: unknown): MonthlyContent {
+  const content = assertObject(value, "Création de contenu mensuelle");
+  assertExactKeys(content, [...Object.keys(MONTHLY_PAGE_FIELDS), "production", "social"], "Création de contenu mensuelle");
+  return {
+    ...validateMonthlyTexts(content, MONTHLY_PAGE_FIELDS, "Page mensuelle"),
+    production: validateMonthlyPlans(content.production, MONTHLY_PRODUCTION_FIELDS, "Production mensuelle"),
+    social: validateMonthlyPlans(content.social, MONTHLY_SOCIAL_FIELDS, "Gestion des publications"),
+  };
+}
+
 export interface SiteContent {
   schemaVersion: 3;
   revision: string;
@@ -2982,6 +3025,7 @@ export interface SiteContent {
   legalPages: LegalPagesContent;
   studios?: StudiosContent;
   services?: ServicesContent;
+  monthlyContent?: MonthlyContent;
   media?: Record<string, UploadedMediaMetadata>;
 }
 
@@ -4092,7 +4136,7 @@ export function validateSiteContent(val: unknown): SiteContent {
     assertExactKeys(
       obj,
       ["schemaVersion", "revision", "updatedAt", "common", "home", "studio", "contactPage",
-        "company", "legalPages", "media", "studios", "services"],
+        "company", "legalPages", "media", "studios", "services", "monthlyContent"],
       "siteContent"
     );
     return {
@@ -4107,6 +4151,7 @@ export function validateSiteContent(val: unknown): SiteContent {
       legalPages: validateLegalPagesContent(obj.legalPages),
       ...(obj.studios !== undefined ? { studios: validateStudiosContent(obj.studios) } : {}),
       ...(obj.services !== undefined ? { services: validateServicesContent(obj.services) } : {}),
+      ...(obj.monthlyContent !== undefined ? { monthlyContent: validateMonthlyContent(obj.monthlyContent) } : {}),
       media,
     };
   }
