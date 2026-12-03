@@ -139,7 +139,12 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
 
   it("counts FR and EN public views by stable project, excludes bots and team browsers and protects admin statistics", async () => {
     const portfolio = createDefaultPortfolioContent();
-    portfolio.projects[0].status = "published";
+    const published = portfolio.projects[0];
+    published.status = "published";
+    published.title = { fr: "Documentaire test", en: "Test documentary" };
+    const coverId = crypto.randomUUID();
+    published.coverImageId = coverId;
+    portfolio.media[coverId] = { imageId: coverId, ownerType: "project", ownerId: published.id, mediaSlot: "cover", originalWidth: 640, originalHeight: 480, originalFormat: "jpeg", variants: [{ name: "640p", width: 640, height: 480, avifSize: 1024, webpSize: 1024 }], createdAt: Date.now() };
     fs.writeFileSync(process.env.PORTFOLIO_CONTENT_PATH!, JSON.stringify(portfolio));
     const { publicProjects, publicCategories } = getPublicPortfolioContent();
     const project = publicProjects[0];
