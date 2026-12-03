@@ -34,7 +34,11 @@ test("counts visible navigation once and honors the independent browser exclusio
   await page.getByRole("link", { name: "7 jours" }).click();
   await expect(page.getByRole("link", { name: "7 jours" })).toHaveAttribute("aria-current", "page");
   await page.getByRole("link", { name: /Tableau de bord/ }).click();
+  await expect(page).toHaveURL(/\/admin\/dashboard$/);
+  await expect(page.getByText("Exclusion active", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Se deconnecter" }).click();
+  await expect(page).toHaveURL(/\/admin$/);
+  await expect(page.getByLabel("Mot de passe administrateur")).toBeVisible();
 
   const recorded = page.waitForResponse(response => response.url().endsWith("/api/statistics/view"));
   await page.goto("/fr");
