@@ -9,6 +9,7 @@ import {
   useLocation,
 } from "react-router";
 import "./app.css";
+import { PublicPageTracker } from "./components/public/PublicPageTracker";
 
 export const links = () => [
   { rel: "icon", href: "/favicon.ico?v=1", sizes: "any" },
@@ -49,7 +50,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  return <Outlet />;
+  return <><Outlet /><PublicPageTracker /></>;
 }
 
 export function ErrorBoundary() {

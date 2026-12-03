@@ -1,5 +1,7 @@
 import {
   type LoaderFunctionArgs,
+  type ActionFunctionArgs,
+  redirect,
   type HeadersArgs,
   Form,
   Link,
@@ -14,6 +16,12 @@ import {
 } from "../../lib/admin-auth.server";
 import { commitSession } from "../../lib/session.server";
 import styles from "./dashboard.module.css";
+import { isBrowserExcluded, activityExclusionCookie } from "../../lib/activity-preferences.server";
+import { constantTimeEqual } from "../../lib/auth.server";
+import { validateOrigin, readStrictFormUrlEncoded, ActionSecurityError } from "../../lib/security.server";
+import { getRecentlyViewedGalleries } from "../../lib/gallery-activity.server";
+import { getStorageOverview, type StorageOverview } from "../../lib/admin-storage.server";
+import { formatStorageBytes } from "../../lib/admin-statistics.shared";
 
 export function meta() {
   return [
@@ -37,7 +45,27 @@ export async function loader({ request }: LoaderFunctionArgs) {
     headers.set("Set-Cookie", await commitSession(session));
   }
 
-  return Response.json({ csrfToken }, { headers });
+  let recentGalleries: ReturnType<typeof getRecentlyViewedGalleries> = [];
+  try { recentGalleries = getRecentlyViewedGalleries(); } catch { /* Dashboard remains accessible. */ }
+  return Response.json({ csrfToken, excluded: isBrowserExcluded(request), recentGalleries, storage: await getStorageOverview() }, { headers });
+}
+
+export async function action({ request }: ActionFunctionArgs) {
+  const session = await requireValidAdminSession(request);
+  const headers = createAdminHeaders();
+  if (request.method !== "POST" || !validateOrigin(request)) return new Response(null, { status: 403, headers });
+  try {
+    const form = await readStrictFormUrlEncoded(request, 8192, ["csrfToken", "excluded"]);
+    const expected = session.get("csrfToken");
+    const csrf = form.get("csrfToken");
+    if (typeof expected !== "string" || !csrf || !constantTimeEqual(csrf, expected)) return new Response(null, { status: 403, headers });
+    const excluded = form.get("excluded");
+    if (excluded !== "true" && excluded !== "false") return new Response(null, { status: 400, headers });
+    headers.append("Set-Cookie", activityExclusionCookie(excluded === "true"));
+    return redirect("/admin/dashboard", { status: 303, headers });
+  } catch (error) {
+    return new Response(null, { status: error instanceof ActionSecurityError ? error.status : 400, headers });
+  }
 }
 
 interface DashboardModule {
@@ -50,6 +78,7 @@ interface DashboardModule {
 }
 
 const MODULES: DashboardModule[] = [
+  { id: "statistics", title: "Statistiques du site", description: "Consultations publiques et projets les plus consultés sur 7, 30 ou 90 jours.", status: "Actif", isActive: true, href: "/admin/statistics" },
   {
     id: "home",
     title: "Accueil",
@@ -132,10 +161,12 @@ const MODULES: DashboardModule[] = [
   },
 ];
 
+type DashboardData = { csrfToken: string; excluded: boolean; recentGalleries: ReturnType<typeof getRecentlyViewedGalleries>; storage: StorageOverview };
+
 export default function AdminDashboardPage() {
-  const { csrfToken } = useLoaderData<typeof loader>();
+  const { csrfToken, excluded = false, recentGalleries = [], storage } = useLoaderData<DashboardData>();
   const navigation = useNavigation();
-  const isLoggingOut = navigation.state === "submitting";
+  const isLoggingOut = navigation.state === "submitting" && navigation.formAction === "/admin/logout";
 
   return (
     <div className={styles.container}>
@@ -162,6 +193,43 @@ export default function AdminDashboardPage() {
           <p className={styles.pageSubtitle}>
             Sélectionnez un module pour administrer le contenu, les galeries et les paramètres du site Parallax.
           </p>
+        </div>
+
+        <div className={styles.overviewGrid}>
+          <section className={styles.overviewCard}>
+            <h3>Activité de ce navigateur</h3>
+            <p className={styles.preferenceStatus} role="status">{excluded ? "Exclusion active" : "Consultations comptabilisées"}</p>
+            <Form method="post" action="/admin/dashboard">
+              <input type="hidden" name="csrfToken" value={csrfToken} />
+              <input type="hidden" name="excluded" value={excluded ? "false" : "true"} />
+              <button type="submit" className={styles.secondaryButton} disabled={navigation.state !== "idle"}>
+                {excluded ? "Désactiver l'exclusion" : "Exclure ce navigateur des statistiques et des notifications"}
+              </button>
+            </Form>
+            <p>Le réglage reste actif après déconnexion. Chaque navigateur ou profil doit être réglé séparément. Les données historiques sont conservées.</p>
+          </section>
+          <section className={styles.overviewCard}>
+            <h3>Stockage</h3>
+            <strong className={styles.storageAmount}>{storage?.dataBytes != null ? formatStorageBytes(storage.dataBytes) : "Indisponible"}</strong>
+            <p>Données Parallax mesurées{storage?.partial ? " (mesure partielle)" : ""}.</p>
+            {storage?.volumes.map((volume, index) => <div key={index} className={styles.volume}>
+              <h4>{volume.labels.join(" · ")}</h4>
+              <meter className={styles.storageMeter} value={volume.total - volume.free} max={volume.total} aria-label="Espace occupé ou réservé" />
+              <p>{formatStorageBytes(volume.used)} utilisés · {formatStorageBytes(volume.free)} libres · {formatStorageBytes(volume.total)} au total</p>
+              {volume.low && <p className={styles.lowStorage} role="status">Espace faible (moins de 20 Go ou de 10 % libres).</p>}
+            </div>)}
+            {storage?.measuredAt && <p>Mesuré le {new Intl.DateTimeFormat("fr-BE", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Brussels" }).format(storage.measuredAt)}. Actualisé toutes les 5 minutes à la consultation.</p>}
+          </section>
+          <section className={styles.overviewCard}>
+            <h3>Galeries récemment consultées</h3>
+            {recentGalleries.length ? <ul className={styles.recentList}>
+              {recentGalleries.map(gallery => <li key={gallery.id}>
+                <Link to={"/admin/galleries/" + gallery.id + "/statistics"}>{gallery.title}</Link>
+                <span>{new Intl.DateTimeFormat("fr-BE", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Brussels" }).format(gallery.lastVisit)}</span>
+              </li>)}
+            </ul> : <p>Aucune consultation datée enregistrée.</p>}
+            <Link to="/admin/galleries" className={styles.cardActionActive}>Toutes les galeries →</Link>
+          </section>
         </div>
 
         <div className={styles.grid}>

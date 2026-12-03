@@ -41,6 +41,12 @@ import {
 import { getSession, commitSession } from "../app/lib/session.server";
 import { computeCredentialVersion } from "../app/lib/auth.server";
 import { getGalleryActivity, getGalleryActivitySummaries } from "../app/lib/gallery-activity.server";
+import { activityExclusionCookie, isBrowserExcluded } from "../app/lib/activity-preferences.server";
+import { action as dashboardAction, loader as dashboardLoader } from "../app/routes/admin/dashboard";
+import { action as publicViewAction } from "../app/routes/api/public-page-view";
+import { loader as publicStatisticsLoader } from "../app/routes/admin/statistics";
+import { createDefaultPortfolioContent, getPublicPortfolioContent } from "../app/lib/portfolio-content.server";
+import { getPortfolioProjectUrl } from "../app/lib/localized-urls";
 
 function createRouteArgs(request: Request, params: Record<string, string> = {}) {
   const url = new URL(request.url);
@@ -129,6 +135,73 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
       .run(now + 86_400_000, gallery.id);
     return { gallery, plainCode, mediaId, file };
   }
+
+  it("counts FR and EN public views by stable project, excludes bots and team browsers and protects admin statistics", async () => {
+    const portfolio = createDefaultPortfolioContent();
+    portfolio.projects[0].status = "published";
+    fs.writeFileSync(process.env.PORTFOLIO_CONTENT_PATH!, JSON.stringify(portfolio));
+    const { publicProjects, publicCategories } = getPublicPortfolioContent();
+    const project = publicProjects[0];
+    const record = (pathname: string, extra: Record<string, string> = {}) => publicViewAction(createRouteArgs(new Request("http://127.0.0.1:3000/api/statistics/view", {
+      method: "POST", headers: { Origin: "http://127.0.0.1:3000", "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", ...extra },
+      body: new URLSearchParams({ pathname }),
+    })));
+    await record(getPortfolioProjectUrl(project, "fr", publicCategories));
+    await record(getPortfolioProjectUrl(project, "en", publicCategories));
+    await record("/fr");
+    await record("/fr/galerie/private");
+    await record("/admin/dashboard");
+    await record("/fr/projets/no-such-category");
+    await record("/en", { "User-Agent": "Googlebot" });
+    await record("/en", { "Sec-Purpose": "prefetch" });
+    const preference = await dashboardAction(createRouteArgs(new Request("http://127.0.0.1:3000/admin/dashboard", {
+      method: "POST", headers: { Cookie: adminCookie, Origin: "http://127.0.0.1:3000" },
+      body: new URLSearchParams({ csrfToken, excluded: "true" }),
+    })));
+    expect(preference.status).toBe(303);
+    const cookie = preference.headers.get("Set-Cookie")!.split(";")[0];
+    expect(isBrowserExcluded(new Request("http://127.0.0.1:3000/fr", { headers: { Cookie: cookie } }))).toBe(true);
+    await record("/fr", { Cookie: cookie });
+    const statsUrl = "http://127.0.0.1:3000/admin/statistics?days=7";
+    await expect(publicStatisticsLoader(createRouteArgs(new Request(statsUrl)))).rejects.toMatchObject({ status: 303 });
+    const result = await publicStatisticsLoader(createRouteArgs(new Request(statsUrl, { headers: { Cookie: adminCookie } })));
+    const stats = await result.json();
+    expect(stats.total).toBe(3);
+    expect(stats.daily).toHaveLength(7);
+    expect(stats.projects).toEqual([expect.objectContaining({ id: project.id, views: 2 })]);
+    const dashboard = await dashboardLoader(createRouteArgs(new Request("http://127.0.0.1:3000/admin/dashboard", { headers: { Cookie: adminCookie + "; " + cookie } })));
+    expect((await dashboard.json()).excluded).toBe(true);
+    const reset = await dashboardAction(createRouteArgs(new Request("http://127.0.0.1:3000/admin/dashboard", {
+      method: "POST", headers: { Cookie: adminCookie + "; " + cookie, Origin: "http://127.0.0.1:3000" },
+      body: new URLSearchParams({ csrfToken, excluded: "false" }),
+    })));
+    expect(reset.headers.get("Set-Cookie")).toContain("Max-Age=0");
+  });
+
+  it("excludes new gallery visits and downloads without changing the existing history or delivery", async () => {
+    const original = Buffer.from("original-film-content");
+    const { gallery, plainCode, mediaId } = createVideoFixture(original);
+    const session = await getGallerySessionStorage().getSession();
+    const token = createGalleryCsrfToken();
+    session.set("csrfToken", token);
+    const auth = await authenticateGalleryCode(new Request("http://127.0.0.1:3000/fr/espace-client", {
+      headers: { Origin: "http://127.0.0.1:3000", "x-forwarded-for": "127.0.0.1" },
+    }), plainCode, token, session);
+    if (!auth.success) throw new Error("Fixture client login failed");
+    const params = { publicId: gallery.public_id, mediaId };
+    const galleryUrl = "http://127.0.0.1:3000/fr/galerie/" + gallery.public_id;
+    const downloadUrl = "http://127.0.0.1:3000/api/gallery/" + gallery.public_id + "/download/original/" + mediaId;
+    const normal = auth.sessionCookie.split(";")[0];
+    await clientGalleryLoader(createRouteArgs(new Request(galleryUrl, { headers: { Cookie: normal } }), params));
+    const excluded = normal + "; " + activityExclusionCookie(true).split(";")[0];
+    await clientGalleryLoader(createRouteArgs(new Request(galleryUrl, { headers: { Cookie: excluded } }), params));
+    const transfer = await originalLoader(createRouteArgs(new Request(downloadUrl, { headers: { Cookie: excluded } }), params));
+    expect(Buffer.from(await transfer.arrayBuffer())).toEqual(original);
+    expect(getGalleryActivitySummaries()[gallery.id]).toMatchObject({ visits: 1, downloads: 0 });
+    const ordinary = await originalLoader(createRouteArgs(new Request(downloadUrl, { headers: { Cookie: normal } }), params));
+    await ordinary.arrayBuffer();
+    expect(getGalleryActivitySummaries()[gallery.id]).toMatchObject({ visits: 1, downloads: 1, completed: 1 });
+  });
 
   describe("Gallery video playback and posters", () => {
     it("tracks customer activity, completed and cancelled transfers, and ignores previews and HEAD requests", async () => {

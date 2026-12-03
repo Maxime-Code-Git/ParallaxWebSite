@@ -1,6 +1,7 @@
 import { ENV } from "./env.server";
 import { getGalleryDb } from "./gallery-db.server";
 import type { Readable } from "node:stream";
+import { isBrowserExcluded } from "./activity-preferences.server";
 
 type DownloadKind = "photo" | "video" | "photos" | "videos" | "all" | "social";
 type DownloadDetails = { galleryId: string; kind: DownloadKind; label: string; itemCount: number };
@@ -17,6 +18,7 @@ function location(request: Request) {
 
 function record(request: Request, galleryId: string, kind: DownloadKind | "visit", label: string | null, itemCount: number | null) {
   try {
+    if (isBrowserExcluded(request)) return undefined;
     const { country, city } = location(request);
     return getGalleryDb().prepare(`INSERT INTO gallery_activity
       (gallery_id, kind, label, item_count, occurred_at, status, country, city)
@@ -119,4 +121,11 @@ export function getGalleryActivity(galleryId: string, offset: number, limit = 50
     FROM gallery_activity WHERE gallery_id = ? AND (country IS NOT NULL OR city IS NOT NULL)
     GROUP BY country, city ORDER BY downloads DESC, visits DESC LIMIT 20`).all(galleryId) as unknown as { country: string | null; city: string | null; visits: number; downloads: number }[];
   return { events, total, breakdown, locations };
+}
+
+export function getRecentlyViewedGalleries(limit = 5) {
+  return getGalleryDb().prepare(`SELECT g.id, g.title, MAX(a.occurred_at) AS lastVisit
+    FROM gallery_activity a JOIN galleries g ON g.id = a.gallery_id
+    WHERE a.kind = 'visit' AND a.occurred_at IS NOT NULL GROUP BY g.id, g.title
+    ORDER BY lastVisit DESC LIMIT ?`).all(limit) as unknown as { id: string; title: string; lastVisit: number }[];
 }

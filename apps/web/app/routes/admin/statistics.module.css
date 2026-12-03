@@ -1,0 +1,23 @@
+.container { min-height: 100vh; box-sizing: border-box; max-width: 1100px; margin: auto; padding: 40px clamp(16px, 5vw, 64px) 80px; color: var(--px-text); font-family: var(--font-parallax); }
+.back { color: var(--px-accent); font-size: 14px; }
+.container h1 { font-size: clamp(26px, 4vw, 36px); font-weight: 500; margin: 20px 0; }
+.periods { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 24px; }
+.periods a { color: var(--px-text); text-decoration: none; padding: 9px 16px; border: 1px solid var(--px-border); border-radius: 999px; }
+.periods .active { border-color: var(--px-accent); color: var(--px-accent); background: rgba(30, 158, 255, .1); }
+.card { background: var(--px-surface); border: 1px solid var(--px-border); border-radius: var(--r-card); padding: clamp(16px, 3vw, 28px); margin-bottom: 18px; }
+.card h2 { font-size: 19px; font-weight: 500; margin: 0 0 12px; }
+.card p { font-size: 14px; color: var(--px-text-2); line-height: 1.6; margin: 6px 0; }
+.total { font-size: 40px; font-weight: 500; }
+.chart { width: 100%; height: auto; display: block; }
+.line { fill: none; stroke: var(--px-accent); stroke-width: 3; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.axis { stroke: var(--px-border); stroke-width: 1; }
+.axisText { fill: var(--px-text-2); font-size: 13px; }
+.chartLabels { display: flex; justify-content: space-between; font-size: 12px; color: var(--px-text-2); }
+.dailyDetails { margin-top: 16px; font-size: 14px; }
+.dailyDetails summary { cursor: pointer; color: var(--px-accent); }
+.tableWrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; margin-top: 12px; }
+.table th, .table td { border-bottom: 1px solid var(--px-border); padding: 10px 8px; overflow-wrap: anywhere; }
+.table th { color: var(--px-text-2); font-weight: 500; }
+.table td:last-child, .table th:last-child { text-align: right; }
+.table a { color: var(--px-accent); }

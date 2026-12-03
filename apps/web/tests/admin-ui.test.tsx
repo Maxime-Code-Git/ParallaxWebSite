@@ -188,6 +188,7 @@ describe("Admin UI Components", () => {
       expect(screen.getByRole("button", { name: /Se deconnecter/i })).toBeInTheDocument();
 
       const expectedModules = [
+        "Statistiques du site",
         "Accueil",
         "Projets et portfolio",
         "Services photo et vidéo",
