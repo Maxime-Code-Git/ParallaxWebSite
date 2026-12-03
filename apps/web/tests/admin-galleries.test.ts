@@ -170,7 +170,11 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
     expect(stats.daily).toHaveLength(7);
     expect(stats.projects).toEqual([expect.objectContaining({ id: project.id, views: 2 })]);
     const dashboard = await dashboardLoader(createRouteArgs(new Request("http://127.0.0.1:3000/admin/dashboard", { headers: { Cookie: adminCookie + "; " + cookie } })));
-    expect((await dashboard.json()).excluded).toBe(true);
+    const dashboardData = await dashboard.json();
+    expect(dashboardData.excluded).toBe(true);
+    expect(dashboardData.storage.dataBytes).toBeGreaterThan(0);
+    expect(dashboardData.storage.volumes.length).toBeGreaterThan(0);
+    expect(dashboardData.storage.volumes.every((volume: { total: number; free: number }) => volume.total > 0 && volume.free >= 0)).toBe(true);
     const reset = await dashboardAction(createRouteArgs(new Request("http://127.0.0.1:3000/admin/dashboard", {
       method: "POST", headers: { Cookie: adminCookie + "; " + cookie, Origin: "http://127.0.0.1:3000" },
       body: new URLSearchParams({ csrfToken, excluded: "false" }),
@@ -198,6 +202,8 @@ describe("Admin Galleries Management (CRUD, Code Rotation, Concurrency, Quaranti
     const transfer = await originalLoader(createRouteArgs(new Request(downloadUrl, { headers: { Cookie: excluded } }), params));
     expect(Buffer.from(await transfer.arrayBuffer())).toEqual(original);
     expect(getGalleryActivitySummaries()[gallery.id]).toMatchObject({ visits: 1, downloads: 0 });
+    const dashboard = await dashboardLoader(createRouteArgs(new Request("http://127.0.0.1:3000/admin/dashboard", { headers: { Cookie: adminCookie } })));
+    expect((await dashboard.json()).recentGalleries).toEqual([expect.objectContaining({ id: gallery.id, title: gallery.title })]);
     const ordinary = await originalLoader(createRouteArgs(new Request(downloadUrl, { headers: { Cookie: normal } }), params));
     await ordinary.arrayBuffer();
     expect(getGalleryActivitySummaries()[gallery.id]).toMatchObject({ visits: 1, downloads: 1, completed: 1 });
