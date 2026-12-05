@@ -116,6 +116,11 @@ export function meta({ loaderData }: Route.MetaArgs) {
 export default function HomePage() {
   const { lang, common, home, media, socials, serviceArea, serviceLabels, monthly, specialties } = useLoaderData<typeof loader>();
   const [showreelOpen, setShowreelOpen] = useState(false);
+  const brandSignature = "Photo, Film & Content";
+  const configuredBadge = home.hero.badge[lang].trim();
+  const badge = configuredBadge.includes(brandSignature)
+    ? configuredBadge
+    : [configuredBadge, brandSignature].filter(Boolean).join(" · ");
 
   return (
     <div className={styles.container}>
@@ -123,7 +128,14 @@ export default function HomePage() {
 
       {/* Hero Section */}
       <section className={styles.heroSection}>
-        <div className={styles.heroBadge}>{home.hero.badge[lang].includes("Photo, Film & Content") ? home.hero.badge[lang] : [home.hero.badge[lang].trim(), "Photo, Film & Content"].filter(Boolean).join(" · ")}</div>
+        <div className={styles.heroBadge}>
+          {badge === brandSignature ? badge : (
+            <>
+              <span className={styles.desktopBadge}>{badge}</span>
+              <span className={styles.mobileCopy}>{brandSignature}</span>
+            </>
+          )}
+        </div>
         <h1 className={styles.heroTitle}>{home.hero.title[lang]}</h1>
         <p className={styles.heroSubtitle}>{home.hero.subtitle[lang]}</p>
         {(socials.instagramUrl || socials.youtubeUrl) && (
@@ -195,7 +207,7 @@ export default function HomePage() {
       {/* Savoir-faire Section */}
       <section className={styles.savoirFaireSection}>
         <h2 className={styles.sectionHeader}>{home.savoirFaire.title[lang]}</h2>
-        <div className={styles.audiences}><p>{lang === "fr" ? "Parallax Creative Studio réalise des photos, films et contenus pour les entreprises, les événements et les particuliers." : "Parallax Creative Studio creates photography, film and content for businesses, events and individuals."}</p><div>{specialties?.slice(0,3).map(link => <Link key={link.href} to={link.href} className={styles.serviceLink}>{link.label}</Link>)}</div></div>
+        <div className={styles.audiences}><p><span className={styles.mobileCopy}>{lang === "fr" ? "Studio photo et vidéo à Bruxelles. " : "Photo and video studio in Brussels. "}</span>{lang === "fr" ? "Parallax Creative Studio réalise des photos, films et contenus pour les entreprises, les événements et les particuliers." : "Parallax Creative Studio creates photography, film and content for businesses, events and individuals."}</p><div>{specialties?.slice(0,3).map(link => <Link key={link.href} to={link.href} className={styles.serviceLink}>{link.label}</Link>)}</div></div>
         <div className={styles.savoirFaireGrid}>
           {[
             { key: "photo" as const, title: home.savoirFaire.photoTitle[lang], items: home.savoirFaire.photoItems },
