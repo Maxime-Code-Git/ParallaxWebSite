@@ -1,3 +1,4 @@
+import { specialtyLinks } from "../../lib/specialty-content";
 import type { LoaderFunctionArgs } from "react-router";
 import { Link, useLoaderData } from "react-router";
 import type { Route } from "./+types/studio";
@@ -26,6 +27,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   return {
     lang,
+    specialties: specialtyLinks(siteContent, lang),
     serviceLabels: { photo: serviceContent.photo.linkLabel[lang], video: serviceContent.video.linkLabel[lang] },
     common: cleanCommonContent(siteContent.common),
     socials: getParallaxSocialProfiles(siteContent.home.contact),
@@ -76,7 +78,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
 }
 
 export default function StudioPage() {
-  const { lang, common, studio, media, socials, serviceLabels } = useLoaderData<typeof loader>();
+  const { lang, common, studio, media, socials, serviceLabels, specialties } = useLoaderData<typeof loader>();
 
   return (
     <div className={styles.container}>
@@ -145,7 +147,7 @@ export default function StudioPage() {
       </section>
 
       {/* Footer dark theme */}
-      <Footer common={common} lang={lang} theme="dark" socials={socials} />
+      <Footer serviceLinks={specialties} common={common} lang={lang} theme="dark" socials={socials} />
 
       {/* Floating scroll to top button */}
       <ScrollToTop lang={lang} />

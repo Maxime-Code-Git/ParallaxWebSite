@@ -2970,6 +2970,47 @@ export function validateServicesContent(value: unknown): ServicesContent {
   };
 }
 
+export const SPECIALTY_IDS = ["businesses", "events", "individuals", "food", "product", "digital", "sports", "realEstate"] as const;
+export type SpecialtyId = typeof SPECIALTY_IDS[number];
+export const SPECIALTY_PAGE_FIELDS = { ...SERVICE_PAGE_FIELDS, process: 1600 } as const;
+export const SPECIALTY_OFFER_COUNT = 4;
+export const SPECIALTY_FAQ_COUNT = 2;
+export const SPECIALTY_FAQ_FIELDS = { question: 180, answer: 900 } as const;
+export type SpecialtyPage = Record<keyof typeof SPECIALTY_PAGE_FIELDS, LocalizedString> & {
+  offerings: { title: LocalizedString; text: LocalizedString }[];
+  faq: { question: LocalizedString; answer: LocalizedString }[];
+  projectIds?: string[];
+};
+export type SpecialtiesContent = Partial<Record<SpecialtyId, SpecialtyPage>>;
+
+export function validateSpecialtyPage(value: unknown): SpecialtyPage {
+  const page = assertObject(value, "Prestation spécialisée");
+  assertExactKeys(page, [...Object.keys(SPECIALTY_PAGE_FIELDS), "offerings", "faq", "projectIds"], "Prestation spécialisée");
+  const validateBlocks = <T extends Record<string, number>>(input: unknown, fields: T, count: number, context: string) => {
+    if (!Array.isArray(input) || input.length !== count) throw new ValidationError(`${context} : ${count} éléments requis.`);
+    return input.map((item, index) => {
+      const block = assertObject(item, context);
+      assertExactKeys(block, Object.keys(fields), context);
+      return validateMonthlyTexts(block, fields, `${context}.${index}`);
+    });
+  };
+  const ids = page.projectIds;
+  if (ids !== undefined && (!Array.isArray(ids) || ids.length > 4 || ids.some(id => typeof id !== "string" || !UUID_REGEX.test(id)) || new Set(ids).size !== ids.length)) {
+    throw new ValidationError("Sélection de projets invalide.");
+  }
+  return { ...validateMonthlyTexts(page, SPECIALTY_PAGE_FIELDS, "Prestation spécialisée"),
+    offerings: validateBlocks(page.offerings, SERVICE_OFFER_FIELDS, SPECIALTY_OFFER_COUNT, "Prestations"),
+    faq: validateBlocks(page.faq, SPECIALTY_FAQ_FIELDS, SPECIALTY_FAQ_COUNT, "FAQ"),
+    ...(ids !== undefined ? { projectIds: ids as string[] } : {}),
+  };
+}
+
+export function validateSpecialtiesContent(value: unknown): SpecialtiesContent {
+  const content = assertObject(value, "Prestations spécialisées");
+  assertExactKeys(content, [...SPECIALTY_IDS], "Prestations spécialisées");
+  return Object.fromEntries(SPECIALTY_IDS.filter(id => content[id] !== undefined).map(id => [id, validateSpecialtyPage(content[id])]));
+}
+
 export const MONTHLY_PAGE_FIELDS = {
   title: 120, subtitle: 180, intro: 1200, seoTitle: 120, seoDescription: 320,
   linkLabel: 80, quoteLabel: 80, productionTitle: 120, included: 1800, terms: 1800,
@@ -3026,6 +3067,7 @@ export interface SiteContent {
   studios?: StudiosContent;
   services?: ServicesContent;
   monthlyContent?: MonthlyContent;
+  specialties?: SpecialtiesContent;
   media?: Record<string, UploadedMediaMetadata>;
 }
 
@@ -4136,7 +4178,7 @@ export function validateSiteContent(val: unknown): SiteContent {
     assertExactKeys(
       obj,
       ["schemaVersion", "revision", "updatedAt", "common", "home", "studio", "contactPage",
-        "company", "legalPages", "media", "studios", "services", "monthlyContent"],
+        "company", "legalPages", "media", "studios", "services", "monthlyContent", "specialties"],
       "siteContent"
     );
     return {
@@ -4152,6 +4194,7 @@ export function validateSiteContent(val: unknown): SiteContent {
       ...(obj.studios !== undefined ? { studios: validateStudiosContent(obj.studios) } : {}),
       ...(obj.services !== undefined ? { services: validateServicesContent(obj.services) } : {}),
       ...(obj.monthlyContent !== undefined ? { monthlyContent: validateMonthlyContent(obj.monthlyContent) } : {}),
+      ...(obj.specialties !== undefined ? { specialties: validateSpecialtiesContent(obj.specialties) } : {}),
       media,
     };
   }

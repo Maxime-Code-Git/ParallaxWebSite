@@ -1,4 +1,4 @@
-import type { HomeContent, ServicesContent, MonthlyContent } from "@parallax/shared";
+import type { HomeContent, ServicesContent, MonthlyContent, SpecialtiesContent } from "@parallax/shared";
 
 export type { HomeActivity, HomeActivityDestination, HomeContent } from "@parallax/shared";
 
@@ -1947,6 +1947,7 @@ export interface SiteContent {
   studios?: StudiosContent;
   services?: ServicesContent;
   monthlyContent?: MonthlyContent;
+  specialties?: SpecialtiesContent;
   media?: Record<string, UploadedMediaMetadata>;
 }
 

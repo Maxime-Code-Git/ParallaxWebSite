@@ -1,3 +1,4 @@
+import { specialtyLinks } from "./specialty-content";
 import crypto from "node:crypto";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { data } from "react-router";
@@ -34,6 +35,7 @@ const MAX_BODY_BYTES = 64 * 1024; // 64 KiB
 
 export interface ContactLoaderData {
   serviceArea?: string;
+  specialties?: ReturnType<typeof specialtyLinks>;
   lang: "fr" | "en";
   content: {
     common: CommonContent;
@@ -432,6 +434,7 @@ export async function handleContactLoader(args: LoaderFunctionArgs, forcedLang?:
     {
       lang,
       serviceArea: getServicesContent(content).area[lang],
+      specialties: specialtyLinks(content,lang),
       content: {
         common: cleanCommonContent(content.common),
         contactPage: cleanContactContent(content.contactPage),

@@ -1,3 +1,4 @@
+import { specialtyLinks } from "../../lib/specialty-content";
 import { Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
 import type { Route } from "./+types/service";
 import { Footer } from "../../components/public/Footer";
@@ -54,6 +55,7 @@ export function loader({ url }: LoaderFunctionArgs) {
 
   return {
     lang,
+    specialties: specialtyLinks(site, lang),
     serviceKey,
     page: content[serviceKey],
     area: content.area,
@@ -96,7 +98,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
 }
 
 export default function ServicePage() {
-  const { lang, serviceKey, common, projects, socials, contactType, page, area, otherLinkLabel, monthlyLinkLabel } = useLoaderData<typeof loader>();
+  const { lang, serviceKey, common, projects, socials, contactType, page, area, otherLinkLabel, monthlyLinkLabel, specialties } = useLoaderData<typeof loader>();
   const service = services[serviceKey];
   const other = services[serviceKey === "photo" ? "video" : "photo"];
   const contactUrl = `/${lang}/contact${contactType ? `?type=${contactType}` : ""}`;
@@ -160,10 +162,11 @@ export default function ServicePage() {
             <Link to={getPortfolioOverviewUrl(lang)}>{labels[lang].portfolio}</Link>
             <Link to={other.paths[lang]}>{otherLinkLabel}</Link>
             <Link to={monthlyPaths[lang]}>{monthlyLinkLabel}</Link>
+            {specialties.map(link => <Link key={link.href} to={link.href}>{link.label}</Link>)}
           </div>
         </section>
       </main>
-      <Footer common={common} lang={lang} theme="dark" socials={socials} />
+      <Footer serviceLinks={specialties} common={common} lang={lang} theme="dark" socials={socials} />
       <ScrollToTop lang={lang} />
     </div>
   );

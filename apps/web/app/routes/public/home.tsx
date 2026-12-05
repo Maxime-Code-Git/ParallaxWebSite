@@ -1,3 +1,4 @@
+import { specialtyLinks } from "../../lib/specialty-content";
 import { useState } from "react";
 import type { LoaderFunctionArgs } from "react-router";
 import { Link, useLoaderData } from "react-router";
@@ -38,6 +39,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   return {
     lang,
+    specialties: specialtyLinks(siteContent, lang),
     serviceArea: serviceContent.area[lang],
     monthly: { title: monthlyContent.title[lang], intro: monthlyContent.intro[lang], link: monthlyContent.linkLabel[lang] },
     serviceLabels: { photo: serviceContent.photo.linkLabel[lang], video: serviceContent.video.linkLabel[lang] },
@@ -62,7 +64,8 @@ export function meta({ loaderData }: Route.MetaArgs) {
   }
   const { home, common, lang, siteUrl, socials } = loaderData;
   const base = (siteUrl || "").replace(/\/$/, "");
-  const pageTitle = cleanTypography(home.seo.title[lang]);
+  const configuredTitle = cleanTypography(home.seo.title[lang]);
+  const pageTitle = configuredTitle.includes("Photo, Film & Content") ? configuredTitle : `${configuredTitle} | Photo, Film & Content`;
   const pageDesc = cleanTypography(home.seo.description[lang]);
 
   const canonicalUrl = `${base}/${lang}`;
@@ -80,7 +83,8 @@ export function meta({ loaderData }: Route.MetaArgs) {
         "@context": "https://schema.org",
         "@type": "Organization",
         "@id": `${frUrl}#organization`,
-        name: brand,
+        name: "Parallax Creative Studio",
+        alternateName: brand,
         url: frUrl,
         logo: `${base}/img/logo-parallax.png`,
         ...(profiles.length > 0 && { sameAs: profiles }),
@@ -110,7 +114,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
 }
 
 export default function HomePage() {
-  const { lang, common, home, media, socials, serviceArea, serviceLabels, monthly } = useLoaderData<typeof loader>();
+  const { lang, common, home, media, socials, serviceArea, serviceLabels, monthly, specialties } = useLoaderData<typeof loader>();
   const [showreelOpen, setShowreelOpen] = useState(false);
 
   return (
@@ -119,7 +123,7 @@ export default function HomePage() {
 
       {/* Hero Section */}
       <section className={styles.heroSection}>
-        <div className={styles.heroBadge}>{home.hero.badge[lang]}</div>
+        <div className={styles.heroBadge}>{home.hero.badge[lang].includes("Photo, Film & Content") ? home.hero.badge[lang] : [home.hero.badge[lang].trim(), "Photo, Film & Content"].filter(Boolean).join(" · ")}</div>
         <h1 className={styles.heroTitle}>{home.hero.title[lang]}</h1>
         <p className={styles.heroSubtitle}>{home.hero.subtitle[lang]}</p>
         {(socials.instagramUrl || socials.youtubeUrl) && (
@@ -191,6 +195,7 @@ export default function HomePage() {
       {/* Savoir-faire Section */}
       <section className={styles.savoirFaireSection}>
         <h2 className={styles.sectionHeader}>{home.savoirFaire.title[lang]}</h2>
+        <div className={styles.audiences}><p>{lang === "fr" ? "Parallax Creative Studio réalise des photos, films et contenus pour les entreprises, les événements et les particuliers." : "Parallax Creative Studio creates photography, film and content for businesses, events and individuals."}</p><div>{specialties?.slice(0,3).map(link => <Link key={link.href} to={link.href} className={styles.serviceLink}>{link.label}</Link>)}</div></div>
         <div className={styles.savoirFaireGrid}>
           {[
             { key: "photo" as const, title: home.savoirFaire.photoTitle[lang], items: home.savoirFaire.photoItems },
@@ -278,7 +283,7 @@ export default function HomePage() {
       </section>
 
       {/* Footer matching SEMPRA styling */}
-      <Footer common={common} lang={lang} theme="sempra" socials={socials} />
+      <Footer serviceLinks={specialties} common={common} lang={lang} theme="sempra" socials={socials} />
 
       {/* Floating scroll to top button */}
       <ScrollToTop checkSempra={true} lang={lang} hidden={showreelOpen} />

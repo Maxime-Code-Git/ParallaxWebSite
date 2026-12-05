@@ -505,3 +505,7 @@
 .monthlyOffer > div { flex: 1 1 420px; min-width: 0; }
 .monthlyOffer p { color: var(--px-text-2); line-height: 1.6; margin-bottom: 0; }
 .monthlyOffer a { flex-shrink: 0; }
+
+.audiences { margin: 0 0 36px; border-bottom: 1px solid var(--px-line); padding-bottom: 24px; }
+.audiences p { color: var(--px-text-2); line-height: 1.6; }
+.audiences > div { display: flex; flex-wrap: wrap; gap: 12px 24px; }

@@ -22,6 +22,7 @@
   font-weight: 500;
   line-height: 0.98;
   letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
 }
 
 .main p {
@@ -119,3 +120,8 @@
   color: var(--px-text);
   text-underline-offset: 4px;
 }
+
+.faq { max-width: 760px; }
+.faq details { border-bottom: 1px solid var(--px-line); padding: 18px 0; }
+.faq summary { cursor: pointer; font-size: 17px; font-weight: 500; }
+.faq p { margin: 12px 0 0; }
