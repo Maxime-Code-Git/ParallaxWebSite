@@ -509,3 +509,17 @@
 .audiences { margin: 0 0 36px; border-bottom: 1px solid var(--px-line); padding-bottom: 24px; }
 .audiences p { color: var(--px-text-2); line-height: 1.6; }
 .audiences > div { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+
+.mobileCopy {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .desktopBadge {
+    display: none;
+  }
+
+  .mobileCopy {
+    display: inline;
+  }
+}

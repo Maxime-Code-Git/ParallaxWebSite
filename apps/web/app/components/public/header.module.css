@@ -127,8 +127,21 @@
 
 @media (max-width: 900px) {
   .header {
-    height: 58px;
-    padding: 0 20px;
+    --mobile-header-height: 64px;
+    min-height: var(--mobile-header-height);
+    height: auto;
+    padding: 8px clamp(12px, 4vw, 20px);
+    gap: 14px;
+  }
+
+  .brand {
+    flex: none;
+    gap: 7px;
+  }
+
+  .nav {
+    flex: none;
+    gap: 10px;
   }
 
   .logo {
@@ -145,12 +158,27 @@
 
   .burgerButton {
     display: flex;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 6px;
   }
 
   .clientAreaButton {
-    padding: 7px 12px;
-    font-size: 13px;
-    gap: 6px;
+    box-sizing: border-box;
+    min-height: 40px;
+    padding: 6px 10px;
+    font-size: 12px;
+    line-height: 1.2;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .clientAreaButton svg {
+    flex: none;
+  }
+
+  .clientAreaButton:hover {
+    transform: none;
   }
 
   .langSwitch {
@@ -166,7 +194,7 @@
     display: flex;
     flex-direction: column;
     position: fixed;
-    top: 58px;
+    top: 64px;
     left: 0;
     right: 0;
     bottom: 0;
@@ -190,5 +218,26 @@
 
   .mobileNavLink:hover {
     color: var(--px-accent-hover);
+  }
+}
+
+@media (max-width: 360px) {
+  .header {
+    gap: 12px;
+  }
+
+  .brandName {
+    font-size: 16px;
+  }
+
+  .nav {
+    gap: 6px;
+  }
+
+  .clientAreaButton {
+    padding-inline: 7px;
+  }
+  .clientAreaButton svg {
+    display: none;
   }
 }
