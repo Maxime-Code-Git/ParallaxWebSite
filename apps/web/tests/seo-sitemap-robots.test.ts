@@ -16,6 +16,7 @@ import { meta as galleryMeta } from "../app/routes/public/gallery";
 import { ENV } from "../app/lib/env.server";
 import type { SiteContent } from "../app/lib/site-content.shared";
 import type { PortfolioProject, PortfolioCategoryItem } from "../app/lib/portfolio-content.shared";
+import { specialtyPaths } from "../app/lib/specialty-content";
 import { getPortfolioAlternateUrls } from "../app/lib/localized-urls";
 
 type MetaDescriptor = {
@@ -151,6 +152,13 @@ describe("Technical SEO, Robots, Sitemap and Metadata Suite", () => {
       expect(xml).toContain(`<loc>${base}/fr/creation-contenu-mensuelle</loc>`);
       expect(xml).toContain(`<loc>${base}/en/monthly-content-creation</loc>`);
 
+      for (const paths of Object.values(specialtyPaths)) {
+        expect(xml.split(`<loc>${base}${paths.fr}</loc>`)).toHaveLength(2);
+        expect(xml.split(`<loc>${base}${paths.en}</loc>`)).toHaveLength(2);
+        expect(xml).toContain(`<xhtml:link rel="alternate" hreflang="fr" href="${base}${paths.fr}"/>`);
+        expect(xml).toContain(`<xhtml:link rel="alternate" hreflang="en" href="${base}${paths.en}"/>`);
+      }
+
       // Check strictly excluded paths
       expect(xml).not.toContain("/admin");
       expect(xml).not.toContain("/api");
@@ -211,7 +219,7 @@ describe("Technical SEO, Robots, Sitemap and Metadata Suite", () => {
       } as unknown as Parameters<typeof homeMeta>[0]) || []) as MetaDescriptor[];
 
       const titleEntry = meta.find((m) => "title" in m) as { title: string } | undefined;
-      expect(titleEntry?.title).toBe("Accueil | Parallax");
+      expect(titleEntry?.title).toBe("Accueil | Parallax | Photo, Film & Content");
 
       const descEntry = meta.find((m) => m.name === "description") as { content: string } | undefined;
       expect(descEntry?.content).toBe("Desc FR");
@@ -250,7 +258,7 @@ describe("Technical SEO, Robots, Sitemap and Metadata Suite", () => {
         },
       } as unknown as Parameters<typeof homeMeta>[0]) || []) as MetaDescriptor[];
 
-      expect(meta.find((m) => "title" in m)?.title).toBe("Home | Parallax");
+      expect(meta.find((m) => "title" in m)?.title).toBe("Home | Parallax | Photo, Film & Content");
       expect(meta.find((m) => m.name === "description")?.content).toBe("Desc EN");
       expect(meta.find((m) => m.rel === "canonical")?.href).toBe("http://127.0.0.1:3000/en");
       expect(meta.find((m) => m.property === "og:locale")?.content).toBe("en_US");
@@ -734,7 +742,7 @@ describe("Technical SEO, Robots, Sitemap and Metadata Suite", () => {
           siteUrl,
         },
       } as unknown as Parameters<typeof homeMeta>[0]) || []) as MetaDescriptor[];
-      expect(rr8Meta.find((m) => "title" in m)?.title).toBe("Titre Réel");
+      expect(rr8Meta.find((m) => "title" in m)?.title).toBe("Titre Réel | Photo, Film & Content");
       expect(rr8Meta.find((m) => m.name === "description")?.content).toBe("Desc Réelle");
 
       // 2. homeMeta: called with legacy data (RR6/7 contract without loaderData) -> takes fallback

@@ -84,7 +84,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
 }
 
 export default function ContactPage() {
-  const { lang, content, token, prefillType, prefillMessage, projectRef, flashSuccess, flashSuccessId, smtpAvailable, isPrivacyPolicyPublished, serviceArea } =
+  const { lang, content, token, prefillType, prefillMessage, projectRef, flashSuccess, flashSuccessId, smtpAvailable, isPrivacyPolicyPublished, serviceArea, specialties } =
     useLoaderData<ContactLoaderData>();
   const actionData = useActionData<ContactActionResult>();
   const navigation = useNavigation();
@@ -472,7 +472,7 @@ export default function ContactPage() {
       </section>
 
       {/* Footer */}
-      <Footer common={content.common} lang={lang} theme="dark" socials={socials} />
+      <Footer serviceLinks={specialties} common={content.common} lang={lang} theme="dark" socials={socials} />
 
       {/* Back to top button */}
       <ScrollToTop lang={lang} />

@@ -1,3 +1,4 @@
+import { specialtyLinks } from "../../lib/specialty-content";
 import { Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
 import type { Route } from "./+types/monthly-content";
 import type { LocalizedString, MonthlyProduction, MonthlySocial } from "@parallax/shared";
@@ -17,7 +18,7 @@ export function loader({ url }: LoaderFunctionArgs) {
   const lang = url.pathname.startsWith("/en/") ? "en" as const : "fr" as const;
   const site = getSiteContent();
   const serviceContent = getServicesContent(site);
-  return { lang, page: getMonthlyContent(site), area: serviceContent.area[lang],
+  return { lang, specialties: specialtyLinks(site, lang), page: getMonthlyContent(site), area: serviceContent.area[lang],
     serviceLinks: { photo: serviceContent.photo.linkLabel[lang], video: serviceContent.video.linkLabel[lang] },
     common: cleanCommonContent(site.common), socials: getParallaxSocialProfiles(site.home.contact), siteUrl: ENV.PUBLIC_SITE_URL };
 }
@@ -63,7 +64,7 @@ function PlanCard<T extends MonthlyProduction | MonthlySocial>({ plan, labels, l
 }
 
 export default function MonthlyContentPage() {
-  const { lang, page, area, common, socials, serviceLinks } = useLoaderData<typeof loader>();
+  const { lang, page, area, common, socials, serviceLinks, specialties } = useLoaderData<typeof loader>();
   const contactUrl = `/${lang}/contact`;
   return <div className={base.page}>
     <Header common={common} lang={lang} currentRoute="service" alternateUrls={monthlyPaths} />
@@ -95,10 +96,11 @@ export default function MonthlyContentPage() {
         <div className={base.links}>
           <Link to={services.photo.paths[lang]}>{serviceLinks.photo}</Link>
           <Link to={services.video.paths[lang]}>{serviceLinks.video}</Link>
+          {specialties.filter(link => link.id === "businesses" || link.id === "digital").map(link => <Link key={link.href} to={link.href}>{link.label}</Link>)}
         </div>
       </section>
     </main>
-    <Footer common={common} lang={lang} theme="dark" socials={socials} />
+    <Footer serviceLinks={specialties} common={common} lang={lang} theme="dark" socials={socials} />
     <ScrollToTop lang={lang} />
   </div>;
 }

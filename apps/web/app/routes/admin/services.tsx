@@ -1,3 +1,4 @@
+import { specialtyLinks } from "../../lib/specialty-content";
 import { data, Form, Link, useActionData, useLoaderData, useNavigation } from "react-router";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import {
@@ -71,6 +72,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
     csrfToken: session.get("csrfToken") || "",
     revision: content.revision,
     services: getServicesContent(content),
+    specialties: specialtyLinks(content, "fr"),
     isCorrupted,
   }, { headers: createAdminHeaders() });
 }
@@ -163,7 +165,7 @@ function AreaFields({ area }: { area: LocalizedString }) {
 }
 
 export default function AdminServicesPage() {
-  const { csrfToken, revision, services: content, isCorrupted } = useLoaderData<typeof loader>();
+  const { csrfToken, revision, services: content, specialties, isCorrupted } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSaving = navigation.state !== "idle";
@@ -178,6 +180,7 @@ export default function AdminServicesPage() {
       </header>
 
       <main className={styles.mainContent}>
+        <section className={styles.sectionCard}><h2 className={styles.sectionTitle}>Prestations spécialisées</h2><div className={styles.row2}>{specialties.map(link => <Link key={link.id} to={`/admin/services/${link.id}`} className={styles.cardTitle}>{link.label} →</Link>)}</div></section>
         <p className={styles.sectionSubtitle}><Link to="/admin/monthly-content">Gérer les offres de création de contenu mensuelle</Link></p>
         {isCorrupted && <p role="alert" className={styles.alertError}>Le fichier de contenu est illisible. L’enregistrement est désactivé.</p>}
         {result && "error" in result && <p role="alert" className={styles.alertError}>{result.error}</p>}

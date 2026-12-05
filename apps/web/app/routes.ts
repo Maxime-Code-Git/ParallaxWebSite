@@ -1,3 +1,4 @@
+import { specialtyPaths } from "./lib/specialty-content";
 import { monthlyPaths } from "./lib/monthly-content";
 import { services } from "./lib/service-content";
 import { type RouteConfig, index, route } from "@react-router/dev/routes";
@@ -17,6 +18,10 @@ export default [
   route(monthlyPaths.fr.slice(1), "routes/public/monthly-content.tsx", { id: "fr-monthly-content" }),
   route(monthlyPaths.en.slice(1), "routes/public/monthly-content.tsx", { id: "en-monthly-content" }),
 
+  ...Object.entries(specialtyPaths).flatMap(([id, paths]) => [
+    route(paths.fr.slice(1), "routes/public/specialty.tsx", { id: `fr-specialty-${id}` }),
+    route(paths.en.slice(1), "routes/public/specialty.tsx", { id: `en-specialty-${id}` }),
+  ]),
   // Public service landing pages
   ...Object.entries(services).flatMap(([service, { paths }]) => [
     route(paths.fr.slice(1), "routes/public/service.tsx", { id: `fr-service-${service}` }),
@@ -52,6 +57,7 @@ export default [
   route("admin/statistics", "routes/admin/statistics.tsx"),
   route("admin/home", "routes/admin/home.tsx"),
   route("admin/services", "routes/admin/services.tsx"),
+  route("admin/services/:specialty", "routes/admin/specialty.tsx"),
   route("admin/monthly-content", "routes/admin/monthly-content.tsx"),
   route("admin/studio", "routes/admin/studio.tsx"),
   route("admin/studios", "routes/admin/studios.tsx"),

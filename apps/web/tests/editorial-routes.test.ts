@@ -10,6 +10,10 @@ import HomePage, { loader as homeLoader } from "../app/routes/public/home";
 import { loader as studioLoader } from "../app/routes/public/studio";
 import AdminHomePage, { action as adminHomeAction, loader as adminHomeLoader } from "../app/routes/admin/home";
 import { action as adminStudioAction, loader as adminStudioLoader } from "../app/routes/admin/studio";
+import { action as specialtyAction } from "../app/routes/admin/specialty";
+import { loader as specialtyLoader } from "../app/routes/public/specialty";
+import { defaultSpecialties, specialtyPaths } from "../app/lib/specialty-content";
+import { SPECIALTY_IDS, SPECIALTY_PAGE_FIELDS, SPECIALTY_FAQ_FIELDS, validateSpecialtyPage } from "@parallax/shared";
 import { action as adminMonthlyAction } from "../app/routes/admin/monthly-content";
 import { loader as monthlyLoader } from "../app/routes/public/monthly-content";
 import { handleContactLoader } from "../app/lib/contact.server";
@@ -78,6 +82,79 @@ describe("Editorial Routes and Actions", () => {
     session.set("csrfToken", csrfToken);
     return commitSession(session);
   }
+
+  it("initializes the brand metadata only for legacy defaults and preserves other editorial fields", () => {
+    const site = getSiteContent();
+    delete site.specialties;
+    site.home.seo.title.fr = "Studio photo et vidéo à Bruxelles | Parallax";
+    site.home.seo.title.en = "Custom English title";
+    site.home.hero.badge.fr = "Parallax";
+    site.home.hero.subtitle.fr = "Une accroche personnalisée";
+    fs.writeFileSync(testContentFile, JSON.stringify(site));
+    const initialized = getSiteContent();
+    expect(initialized.home.seo.title.fr).toContain("Photo, Film & Content");
+    expect(initialized.home.seo.title.en).toBe("Custom English title");
+    expect(initialized.home.hero.badge.fr).toBe("Photo, Film & Content");
+    expect(initialized.home.hero.subtitle.fr).toBe("Une accroche personnalisée");
+    expect(initialized.specialties).toBeUndefined();
+    expect(getSiteContent()).toEqual(initialized);
+  });
+
+  it("serves complete default bilingual specialties and saves one independently", async () => {
+    const original = getSiteContent();
+    for (const id of SPECIALTY_IDS) {
+      expect(validateSpecialtyPage(defaultSpecialties[id])).toEqual(defaultSpecialties[id]);
+      for (const lang of ["fr", "en"] as const) {
+        const result = specialtyLoader({ url: new URL(`http://localhost:3000${specialtyPaths[id][lang]}`) } as LoaderFunctionArgs);
+        expect(result.id).toBe(id);
+        expect(result.lang).toBe(lang);
+        expect(result.page.offerings).toHaveLength(4);
+        expect(result.page.faq).toHaveLength(2);
+        expect(result.selected).toEqual([]);
+      }
+    }
+    const cookie = await createValidAdminCookie();
+    const form = new URLSearchParams({ csrfToken: "valid-csrf-token", revision: original.revision, selection: "manual" });
+    const page = structuredClone(defaultSpecialties.food);
+    page.title.fr = "Photographie de gastronomie";
+    const put = (prefix: string, value: {fr:string;en:string}) => { form.set(`${prefix}.fr`, value.fr); form.set(`${prefix}.en`, value.en); };
+    for (const key of Object.keys(SPECIALTY_PAGE_FIELDS) as (keyof typeof SPECIALTY_PAGE_FIELDS)[]) put(key,page[key]);
+    page.offerings.forEach((offer,i) => { put(`offerings.${i}.title`,offer.title); put(`offerings.${i}.text`,offer.text); });
+    page.faq.forEach((item,i) => { for (const key of Object.keys(SPECIALTY_FAQ_FIELDS) as (keyof typeof SPECIALTY_FAQ_FIELDS)[]) put(`faq.${i}.${key}`,item[key]); });
+    const save = () => specialtyAction({ ...makeActionArgs(new Request("http://localhost:3000/admin/services/food", { method:"POST", headers:{Origin:"http://localhost:3000", Cookie:cookie},body:form })), params:{specialty:"food"} });
+    expect((await save()).data).toEqual({ saved:true });
+    const next = getSiteContent();
+    expect(next.home).toEqual(original.home);
+    expect(next.monthlyContent).toEqual(original.monthlyContent);
+    expect(next.specialties?.food?.title.fr).toBe(page.title.fr);
+    expect(next.specialties?.food?.projectIds).toEqual([]);
+    expect(next.specialties?.businesses).toBeUndefined();
+    expect((await save()).init).toMatchObject({status:409});
+    form.set("revision",next.revision); form.set("title.fr","");
+    expect((await save()).init).toMatchObject({status:422});
+  });
+
+  it("selects only relevant published projects and filters unavailable manual selections", () => {
+    const portfolio = createDefaultPortfolioContent();
+    const project = portfolio.projects[0];
+    project.title = { fr: "Boulangerie Barat", en: "Barat bakery" };
+    project.slugFr = project.slugEn = "barat";
+    project.status = "published";
+    const coverId = "12345678-abcd-4321-abcd-123456789012";
+    project.coverImageId = coverId;
+    portfolio.media[coverId] = { imageId: coverId, ownerType: "project", ownerId: project.id, mediaSlot: "cover", originalWidth:1200, originalHeight:800, originalFormat:"webp", variants:[{name:"640p",width:640,height:427,webpSize:1000,avifSize:800}],createdAt:1000 };
+    fs.writeFileSync(process.env.PORTFOLIO_CONTENT_PATH!, JSON.stringify(portfolio));
+    const load = (path: string) => specialtyLoader({url:new URL(`http://localhost:3000${path}`)} as LoaderFunctionArgs);
+    expect(load(specialtyPaths.food.fr).selected.map(item=>item.id)).toEqual([project.id]);
+    expect(load(specialtyPaths.realEstate.fr).selected).toEqual([]);
+    const site = getSiteContent();
+    site.specialties = { food: { ...defaultSpecialties.food, projectIds: [project.id] } };
+    fs.writeFileSync(testContentFile,JSON.stringify(site));
+    expect(load(specialtyPaths.food.en).selected[0].href).toContain("/en/projects/");
+    project.status = "draft";
+    fs.writeFileSync(process.env.PORTFOLIO_CONTENT_PATH!, JSON.stringify(portfolio));
+    expect(load(specialtyPaths.food.en).selected).toEqual([]);
+  });
 
   it("root-redirect.tsx redirects to /fr with status 302", async () => {
     const response = await rootRedirectLoader();

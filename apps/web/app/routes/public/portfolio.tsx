@@ -1,3 +1,4 @@
+import { specialtyLinks, categorySpecialties, relatedProjectSpecialties } from "../../lib/specialty-content";
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
   type LoaderFunctionArgs,
@@ -57,6 +58,7 @@ export interface LoaderData {
     en: string;
   };
   siteUrl: string;
+  specialties?: ReturnType<typeof specialtyLinks>;
 }
 
 function videoPoster(project: PortfolioProject, video: PortfolioVideo) {
@@ -279,6 +281,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     {
       lang,
       common,
+      specialties: specialtyLinks(siteContent, lang),
       socials: getParallaxSocialProfiles(siteContent.home.contact),
       content,
       showcaseProjects,
@@ -301,7 +304,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 }
 
 export default function PortfolioPage() {
-  const { lang, common, content, panelState, alternateUrls, socials } =
+  const { lang, common, content, panelState, alternateUrls, socials, specialties = specialtyLinks({}, lang) } =
     useLoaderData<LoaderData>();
   const navigate = useNavigate();
   const location = useLocation();
@@ -905,7 +908,7 @@ export default function PortfolioPage() {
       </main>
 
       <div inert={phase !== "closed" ? true : undefined}>
-        <Footer common={common} lang={lang} socials={socials} />
+        <Footer serviceLinks={specialties} common={common} lang={lang} socials={socials} />
       </div>
       </div>
 
@@ -1168,6 +1171,7 @@ export default function PortfolioPage() {
                 <Link to={`/${lang}/contact?project=${encodeURIComponent(effectiveProject.id)}`} className={styles.projectContactLink}>
                   {lang === "fr" ? "Parlons de votre projet" : "Let's discuss your project"}
                 </Link>
+                <div className={styles.relatedServices}>{specialties.filter(link => relatedProjectSpecialties(effectiveProject, content.categories.find(category => category.id === effectiveProject.category)).includes(link.id)).map(link => <Link key={link.href} to={link.href}>{link.label}</Link>)}</div>
               </section>
             </div>
           ) : activeSec ? (
@@ -1201,6 +1205,7 @@ export default function PortfolioPage() {
               {/* Category Intro */}
               <div className={styles.sectionIntroWrap}>
                 <p className={styles.sectionIntro}>{activeSec.intro[lang]}</p>
+                <div className={styles.relatedServices}>{specialties.filter(link => categorySpecialties(activeSec).includes(link.id)).map(link => <Link key={link.href} to={link.href}>{link.label}</Link>)}</div>
               </div>
 
               {/* Projects in this section */}

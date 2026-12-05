@@ -81,6 +81,8 @@ import {
   validateStudiosContent,
   validateServicesContent,
   validateMonthlyContent,
+  validateSpecialtyPage,
+  type SpecialtyId,
 } from "@parallax/shared";
 
 export {
@@ -143,8 +145,26 @@ export function getRawSiteContent(): { content: SiteContent; isCorrupted: boolea
         projectTypes.push(structuredClone(serviceType));
       }
     }
+    const previousHome = {
+      badge: { fr: "Parallax", en: "Parallax" },
+      subtitle: { fr: "Portraits, photos de produits, films de marque et clips.", en: "Portraits, product photography, brand films and music videos." },
+      title: { fr: "Studio photo et vidéo à Bruxelles | Parallax", en: "Photo and video studio in Brussels | Parallax" },
+      description: { fr: "Parallax, studio photo et vidéo à Bruxelles. Maxime réalise vos photos et Ludovic vos vidéos. Projets à Uccle, Nivelles, Ath et ailleurs en Belgique.", en: "Parallax is a photo and video studio in Brussels. Maxime leads photography and Ludovic leads video. Available in Uccle, Nivelles, Ath and across Belgium." },
+    };
+    let brandChanged = false;
+    if (validated.specialties === undefined) for (const lang of ["fr", "en"] as const) {
+      const fields = [
+        [validated.home.hero.badge, previousHome.badge, defaultContent.home.hero.badge],
+        [validated.home.hero.subtitle, previousHome.subtitle, defaultContent.home.hero.subtitle],
+        [validated.home.seo.title, previousHome.title, defaultContent.home.seo.title],
+        [validated.home.seo.description, previousHome.description, defaultContent.home.seo.description],
+      ] as const;
+      for (const [field, oldValue, replacement] of fields) {
+        if (field[lang] === oldValue[lang] && field[lang] !== replacement[lang]) { field[lang] = replacement[lang]; brandChanged = true; }
+      }
+    }
     // Repair the known editorial typo without replacing any custom wording.
-    let corrected = false;
+    let corrected = brandChanged;
     for (const field of [validated.home.hero.title, validated.home.hero.subtitle, validated.home.duo.text]) {
       if (field.fr === "Studio de creation visuelle basé à Bruxelles") {
         field.fr = "Studio de création visuelle basé à Bruxelles";
@@ -277,6 +297,7 @@ export function saveHomeContent(newHome: HomeContent, previousRevision: string):
     revision: nextRevision,
     updatedAt: new Date().toISOString(),
     home: validatedHome,
+    specialties: current.content.specialties ?? {},
     company: updatedCompany,
   };
 
@@ -636,6 +657,18 @@ export function saveServicesContent(services: unknown, previousRevision: string)
     services: validateServicesContent(services),
   };
   atomicWriteJson(getSiteContentFilePath(), validateSiteContent(next));
+  return revision;
+}
+
+export function saveSpecialtyContent(id: SpecialtyId, page: unknown, previousRevision: string): string {
+  const current = getRawSiteContent();
+  if (current.isCorrupted) throw new CorruptedContentError();
+  if (current.content.revision !== previousRevision) throw new RevisionConflictError(undefined, current.content.revision);
+  const revision = crypto.randomBytes(16).toString("hex");
+  atomicWriteJson(getSiteContentFilePath(), validateSiteContent({
+    ...current.content, revision, updatedAt: new Date().toISOString(),
+    specialties: { ...current.content.specialties, [id]: validateSpecialtyPage(page) },
+  }));
   return revision;
 }
 

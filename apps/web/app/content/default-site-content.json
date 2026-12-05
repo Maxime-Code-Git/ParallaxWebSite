@@ -52,26 +52,26 @@
   "home": {
     "seo": {
       "title": {
-        "fr": "Studio photo et vidéo à Bruxelles | Parallax",
-        "en": "Photo and video studio in Brussels | Parallax"
+        "fr": "Parallax | Photo, Film & Content – Studio créatif belge",
+        "en": "Parallax | Photo, Film & Content – Belgian Creative Studio"
       },
       "description": {
-        "fr": "Parallax, studio photo et vidéo à Bruxelles. Maxime réalise vos photos et Ludovic vos vidéos. Projets à Uccle, Nivelles, Ath et ailleurs en Belgique.",
-        "en": "Parallax is a photo and video studio in Brussels. Maxime leads photography and Ludovic leads video. Available in Uccle, Nivelles, Ath and across Belgium."
+        "fr": "Parallax Creative Studio réalise vos photos, films et contenus pour entreprises, événements et particuliers en Belgique, de la conception à la livraison.",
+        "en": "Parallax Creative Studio creates photography, films and content for businesses, events and individuals across Belgium."
       }
     },
     "hero": {
       "badge": {
-        "fr": "Parallax",
-        "en": "Parallax"
+        "fr": "Photo, Film & Content",
+        "en": "Photo, Film & Content"
       },
       "title": {
         "fr": "Studio photo et vidéo à Bruxelles",
         "en": "Photo and video studio in Brussels"
       },
       "subtitle": {
-        "fr": "Portraits, photos de produits, films de marque et clips.",
-        "en": "Portraits, product photography, brand films and music videos."
+        "fr": "Studio photo et vidéo pour les entreprises, les événements et les particuliers.",
+        "en": "Photography, film and content for businesses, events and individuals."
       }
     },
     "showreel": {
@@ -1395,5 +1395,6 @@
       }
     }
   },
-  "media": {}
+  "media": {},
+  "specialties": {}
 }
